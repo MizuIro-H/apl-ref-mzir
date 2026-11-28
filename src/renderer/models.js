@@ -1,4 +1,4 @@
-import { idFromUsername, osu, GetBeatmap, MODS, showToast, confirmUI, setUnlimited, refreshRoomList } from './utils.js'
+import { idFromUsername, osu, GetBeatmap, MODS, confirmUI, setUnlimited, refreshRoomList } from './utils.js'
 
 function hideRoomActions() {
     document.getElementById('room-actions').classList.add('hidden')
@@ -128,14 +128,6 @@ export class Room {
         document.getElementById('navbar-room-controls').classList.add('visible')
 
         document.getElementById('add-referee').classList.add('visible')
-        document.getElementById('room-badge').addEventListener('click', () => {
-            try {
-                navigator.clipboard.writeText("https://osu.ppy.sh/multiplayer/rooms/" + this.id)
-                showToast("Copied to clipboard!")
-            } catch {
-                showToast("Failed to copy. idk what happened")
-            }
-        })
         document.getElementById('room-name').textContent = this.name
     }
 
@@ -332,10 +324,10 @@ export class Room {
         }, 1000)
         return this.timer_countdown_id;
     }
-    stopTimer() {
+    stopTimer(silent = false) {
         if (this.timer_countdown_id != null) {
             clearInterval(this.timer_countdown_id);
-            this.addSystemMsg("Timer countdown aborted.");
+            if (!silent) this.addSystemMsg("Timer countdown aborted.");
             this.timer_countdown_id = null;
         }
     }
@@ -405,7 +397,7 @@ export class Room {
         //if (!this.active) {
         const effect = new Audio("sfx/osu-notification.wav")
         effect.play();
-        tab.querySelector("#notification").classList.remove("hidden")
+        tab?.querySelector("#notification")?.classList.remove("hidden")
     }
     updateUI() {
         if (!this.active) return
@@ -473,7 +465,8 @@ export class Room {
             document.getElementById("abort-match-btn").textContent = "Cancel Timer";
         }
     }
-    close() {
+    hideUI() {
+        this.active = false
         document.getElementById("playlist-items").innerHTML = ""
         const req_mods_div = document.getElementById('req-verbose-mods')
         req_mods_div.querySelector(".mods-list").innerHTML = ""
@@ -483,6 +476,10 @@ export class Room {
 
         document.getElementById("chat-messages").innerHTML = '<div id="no-messages" class="text-gray-500 dark:text-gray-400 text-sm italic">No messages yet...</div>'
         refreshRoomList()
+    }
+    close() {
+        this.stopTimer(true)
+        this.hideUI()
     }
 }
 
@@ -496,8 +493,9 @@ export class Event {
 }
 
 export class EventQueue {
-    constructor(room) {
+    constructor(room, onSelfKicked = null) {
         this.room = room
+        this.onSelfKicked = onSelfKicked
         this.arr = [] // array of Event
         this.processing = false
     }
@@ -543,9 +541,13 @@ export class EventQueue {
                     if (this.room.max_participants == null) this.room.player_slots = this.room.player_slots.filter(x => x != data.user_id)
                 } break;
                 case "UserKicked": {
-                    if (data.kicked_user_id == window.me.id) {
-                        this.close()
-                    // TODO: make sure this works
+                    if (data.kicked_user_id == window.me?.id) {
+                        this.arr.length = 0
+                        const wasActive = this.room.active
+                        this.room.stopTimer(true)
+                        this.onSelfKicked?.(this.room.id, wasActive)
+                        if (wasActive) this.room.hideUI()
+                        return
                     }
                     delete this.room.players[data.kicked_user_id]
                     if (this.room.max_participants == null) this.room.player_slots = this.room.player_slots.filter(x => x != data.kicked_user_id)
@@ -621,6 +623,7 @@ export class EventQueue {
                     }
                 } break;
                 case "UserModsChanged": {
+                    if (this.room.players[data.user_id] == undefined) break;
                     this.room.players[data.user_id].mods = data.mods
                 } break;
                 case "UserStyleChanged": {
@@ -631,6 +634,7 @@ export class EventQueue {
                 // that would be f*cking sick ngl
                 } break;
                 case "UserTeamChanged": {
+                    if (this.room.players[data.user_id] == undefined) break;
                     this.room.players[data.user_id].team = data.team
                 } break;
                 case "CountdownStarted":

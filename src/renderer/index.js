@@ -1,7 +1,7 @@
 // ── Theme Toggle ────────────────────────────────────────────────────────────
 
 import { User, Event, EventQueue, Room } from "./models.js"
-import { idFromUsername, osu, logEvent, MODS, confirmUI, log, showSlotsError, isUnlimited, setUnlimited, refreshRoomList } from "./utils.js"
+import { idFromUsername, osu, logEvent, MODS, confirmUI, log, showSlotsError, isUnlimited, setUnlimited, refreshRoomList, showToast } from "./utils.js"
 import { handleModChange } from "./modHandler.js";
 
 window.console.error = (...args) => {
@@ -43,19 +43,51 @@ window.api.api.GetSelf().then (x => {
     window.me = x.data
 })
 
+function activateNewRoom(roomData) {
+    if (room != undefined) room.active = false
+    room = new Room(roomData)
+    rooms[roomData.room_id] = room
+    room.queue = new EventQueue(room, (kickedRoomId, wasActive) => {
+        delete rooms[kickedRoomId]
+        if (room?.id === kickedRoomId) room = null
+        if (!wasActive) refreshRoomList()
+    })
+    hideRoomCreation()
+    room.showRoomActions()
+    room.updateUI()
+    room.renderChat(true)
+}
+
+function removeRoomLocal(targetRoom) {
+    if (!targetRoom) return
+    const id = targetRoom.id
+    const wasActive = room === targetRoom
+    targetRoom.stopTimer(true)
+    delete rooms[id]
+    if (wasActive) {
+        targetRoom.hideUI()
+        room = null
+    } else {
+        refreshRoomList()
+    }
+}
+
+document.getElementById('room-badge').addEventListener('click', () => {
+    if (!room) return
+    try {
+        navigator.clipboard.writeText("https://osu.ppy.sh/multiplayer/rooms/" + room.id)
+        showToast("Copied to clipboard!")
+    } catch {
+        showToast("Failed to copy. idk what happened")
+    }
+})
+
 function switchRoom(id) {
     if (rooms[id] == undefined) {
         // room hasn't been joined yet bleh
         osu.JoinRoom(id).then((result) => {
             if (result.success) {
-                if (room != undefined) room.active = false
-                room = new Room(result.data)
-                rooms[result.data.room_id] = room
-                room.queue = new EventQueue(room)
-                hideRoomCreation()
-                room.showRoomActions()
-                room.updateUI()
-                room.renderChat(true)
+                activateNewRoom(result.data)
             } else return
         })
     } else {
@@ -68,7 +100,7 @@ function switchRoom(id) {
         room.renderChat(true)
     }
     let tab = document.getElementById("tabs").querySelector(`[data-room_id="${id}"]`)
-    tab.querySelector("#notification").classList.add("hidden")
+    tab?.querySelector("#notification")?.classList.add("hidden")
 }
 
 async function ircStyleUsername(str) { // old mode is #14573534 for user id, and username otherwise
@@ -133,16 +165,13 @@ async function cmdRunner(room_id, cmd, ...args) {
         "addref": async () => {return osu.AddReferee(room_id, await ircStyleUsername(args[0]))}, // technically needs to be tested
         "removeref": async () => {return osu.RemoveReferee(room_id, await ircStyleUsername(args[0]))},
         "listrefs": () => {return room.addSystemMsg("Unimplemented")}, // need custom logic
-        "close": () => {
-            osu.CloseRoom(room.id)
-            let id = room.id;
-            room.close()
-            room = null
-            // drop the queue too, otherwise it keeps a stale room id around and
-            // events for the next room get matched against the old one
-
-            delete rooms[id]
-            document.getElementById("chat-messages").innerHTML = '<div id="no-messages" class="text-gray-500 dark:text-gray-400 text-sm italic">No messages yet...</div>'
+        "close": async () => {
+            const target = room
+            const res = await osu.CloseRoom(target.id)
+            if (res.success) {
+                removeRoomLocal(target)
+            }
+            return res
         },
         "help": () => {
             // TODO: add explainations for subcommands
@@ -235,6 +264,14 @@ for (const cmd of objs) {
         const room_id = info?.room_id
         
         logEvent(cmd[0], info)
+        if (cmd[0] === "RefereeInvited") {
+            refreshRoomList()
+            if (room_id != null) {
+                showToast(`Invited to referee room ${room_id}`)
+            }
+            return
+        }
+        if (room_id == null || !rooms[room_id]) return
         rooms[room_id].queue.add(new Event(cmd[0], info))
     })
 }
@@ -364,8 +401,7 @@ function str(id) { return document.getElementById(id).value.trim() }
 // Go back to Home Menu
 document.getElementById('home-button').addEventListener('click', async () => {
     if (room != undefined) {
-        room.active = false;
-        room.close();
+        room.hideUI();
         room = undefined;
     }
 })
@@ -599,12 +635,7 @@ document.getElementById('make-room-btn').addEventListener('click', async () => {
         max_participants: max_participants
     })
     if (result.success && result.data) {
-        room = new Room(result.data)
-        rooms[result.data.room_id] = room
-        room.queue = new EventQueue(room)
-        hideRoomCreation()
-        room.updateUI()
-        room.renderChat(true)
+        activateNewRoom(result.data)
         refreshRoomList()
     }
 })
@@ -613,12 +644,8 @@ document.getElementById('join-room-btn').addEventListener('click', async () => {
     const roomId = int('join-room-id')
     const result = await osu.JoinRoom(roomId)
     if (result.success) {
-        room = new Room(result.data)
-        rooms[result.data.room_id] = room
-        room.queue = new EventQueue(room)
-        hideRoomCreation()
-        room.updateUI()
-        room.renderChat(true)
+        activateNewRoom(result.data)
+        refreshRoomList()
     }
 })
 
@@ -684,18 +711,18 @@ document.getElementById('abort-match-btn').addEventListener('click', async () =>
 })
 
 document.getElementById('close-room-btn').addEventListener('click', async () => {
+    if (!room) return
+    const target = room
     const ok = await confirmUI(
         'Close Room',
-        'Are you sure you want to permanently close room ' + room.id + '? This cannot be undone.'
+        'Are you sure you want to permanently close room ' + target.id + '? This cannot be undone.'
     )
     if (!ok) return
-    const result = await osu.CloseRoom(room.id)
+    const result = await osu.CloseRoom(target.id)
     if (result.success) {
-        room.close()
-        // same as on line 107
-        room = null
+        removeRoomLocal(target)
     } else {
-        console.log("How the hell")
+        target.addSystemMsg(`Failed to close room. ${result.error ?? ""}`)
     }
 })
 
