@@ -40,4 +40,13 @@ describe("handleModChange", () => {
             }
         })
     }
+
+    it("normalizes lowercase acronyms and excludes duplicates/incompatible mods from FM", () => {
+        const res = handleModChange(["hd", "fm"], 0);
+        assert.strictEqual(res.success, true);
+        assert.deepStrictEqual(res.data.required_mods, [{ acronym: "HD" }]);
+        const allowed = res.data.allowed_mods.map(m => m.acronym);
+        assert.ok(allowed.length > 0);
+        assert.ok(!allowed.includes("HD"));
+    });
 });

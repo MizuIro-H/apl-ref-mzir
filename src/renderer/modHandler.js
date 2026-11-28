@@ -35,7 +35,7 @@ export function handleModChange(args, mode) {
             return {success: false, error: `Invalid mod acronym: ${mod_acronym}`}
         }
         if (mod.length == 2) {
-            required_mods.push({acronym: mod}) // no settings
+            required_mods.push({acronym: mod_acronym}) // no settings
         } else {
             try {
                 const mod_setting_names = MODS[mode].Mods.find(x => x.Acronym == mod_acronym).Settings.map(x => x.Name)

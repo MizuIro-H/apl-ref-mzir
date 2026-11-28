@@ -137,7 +137,13 @@ async function cmdRunner(room_id, cmd, ...args) {
         "abort": () => {return osu.AbortMatch(room_id)},
         "team": async () => {return osu.MoveUser(room_id, {user_id: await ircStyleUsername(args[0]), team: args[1]})},
         "move": async () => {return osu.MoveUser(room_id, {user_id: await ircStyleUsername(args[0]), slot: parseInt(args[1])-1})},
-        "map": () => {return osu.EditCurrentPlaylistItem(room_id, {beatmap_id: parseInt(args[0]), ruleset_id: parseInt(args[1]) ?? 0 })},
+        "map": () => {
+            const parsedRuleset = parseInt(args[1], 10)
+            return osu.EditCurrentPlaylistItem(room_id, {
+                beatmap_id: parseInt(args[0], 10),
+                ruleset_id: Number.isNaN(parsedRuleset) ? 0 : parsedRuleset
+            })
+        },
         "mods": () => {
             let mods = handleModChange(args, room.mode);
             console.log(mods.data)

@@ -13,6 +13,8 @@ See [SETUP.md](SETUP.md)
 
 ```
 npm i
+npm run gensources
+npm run css
 npm start
 ```
 

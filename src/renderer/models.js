@@ -517,7 +517,7 @@ export class Room {
         if (this.status == "Playing") {
             document.getElementById("abort-match-btn").textContent = "Abort Match";
         } else {
-            document.getElementById("abort-match-btn").textContent = "Cancel Timer";
+            document.getElementById("abort-match-btn").textContent = "Cancel Start";
         }
     }
     hideUI() {
