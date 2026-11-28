@@ -19,7 +19,7 @@ const OAUTH_SCOPES = 'public identify multiplayer.write_manage chat.read chat.wr
 
 function readConfig() {
     try {
-        if (!fs.existsSync(TOKEN_PATH)) return null
+        if (!fs.existsSync(CONFIG_PATH)) return null
         const raw = fs.readFileSync(CONFIG_PATH, 'utf8')
         const config = JSON.parse(raw)
         if (!config.client_id || !config.client_secret) {
