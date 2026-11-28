@@ -28,23 +28,7 @@ export class Room {
         this.id = resp.room_id 
         this.chat_channel_id = resp.chat_channel_id
         this.msg_history = []
-        window.api.api.GetChannelMessages(resp.chat_channel_id).then(x => {
-            console.log(x)
-            if (!x?.success || !Array.isArray(x.data)) return
-            const existingIds = new Set(this.msg_history.map(m => m.id).filter(id => id != null))
-            const fetched = []
-            for (let msg of x.data) {
-                if (msg.message_id != null && existingIds.has(msg.message_id)) continue
-                fetched.push({
-                    id: msg.message_id ?? null,
-                    type: "chat",
-                    data: [msg.content, msg.sender.username, msg.sender.avatar_url, msg.timestamp],
-                    timestamp: msg.timestamp
-                })
-            }
-            this.msg_history = [...fetched, ...this.msg_history]
-            if (this.active) this.renderChat(true)
-        })
+        this.fetchChannelMessages(true)
         this.name = resp.name
         this.password = resp.password
         // bumped on every updateUI so async renders can tell whether the DOM
@@ -98,6 +82,82 @@ export class Room {
 
         this.timer_countdown_id = null
         
+    }
+    fetchChannelMessages(scrollToBottom = true) {
+        if (!this.chat_channel_id) return
+        window.api.api.GetChannelMessages(this.chat_channel_id).then(x => {
+            console.log(x)
+            if (!x?.success || !Array.isArray(x.data)) return
+            const existingIds = new Set(this.msg_history.map(m => m.id).filter(id => id != null))
+            const fetched = []
+            for (let msg of x.data) {
+                if (msg.message_id != null && existingIds.has(msg.message_id)) continue
+                fetched.push({
+                    id: msg.message_id ?? null,
+                    type: "chat",
+                    data: [msg.content, msg.sender.username, msg.sender.avatar_url, msg.timestamp],
+                    timestamp: msg.timestamp
+                })
+            }
+            if (fetched.length === 0) return
+            this.msg_history = [...fetched, ...this.msg_history].sort((a, b) => {
+                const ta = Date.parse(a.timestamp) || 0
+                const tb = Date.parse(b.timestamp) || 0
+                return ta - tb
+            })
+            if (this.active) this.renderChat(scrollToBottom)
+        })
+    }
+    syncFromJoinResponse(resp) {
+        this.chat_channel_id = resp.chat_channel_id ?? this.chat_channel_id
+        this.name = resp.name
+        this.password = resp.password
+        this.playlistItems = {}
+        for (const item of resp.playlist) {
+            if (!item.was_played) this.playlistItems[item.id] = item
+        }
+        this.mode = this.updateMode()
+        this.max_participants = resp.max_participants || null
+        this.player_slots = resp.state.slots ?? resp.players.map(p => p.user_id)
+        this.type = resp.state.type ?? "head_to_head"
+        this.queue_mode = resp.queue_mode ?? "host_only"
+        this.locked = resp.state.locked ?? false
+
+        const activePlayerIds = new Set(resp.players.map(p => p.user_id))
+        for (const pid of Object.keys(this.players)) {
+            if (!activePlayerIds.has(Number(pid))) delete this.players[pid]
+        }
+        const activeRefIds = new Set(resp.referees.map(r => r.user_id))
+        for (const rid of Object.keys(this.refs)) {
+            if (!activeRefIds.has(Number(rid))) delete this.refs[rid]
+        }
+
+        const anyPlaying = resp.players.some(p => p.status === "playing")
+        if (anyPlaying) {
+            this.status = "Playing"
+        } else if (this.status === "Playing") {
+            this.status = "Idle"
+        }
+
+        for (const ref of resp.referees) {
+            this.GetUser(ref.user_id).then(() => {
+                if (this.active) this.updateUI()
+            })
+        }
+        for (const p of resp.players) {
+            this.known_teams[p.user_id] = p.team ?? "none"
+            this.GetUser(p.user_id, true).then(() => {
+                if (!this.players[p.user_id]) return
+                this.players[p.user_id].team = p.team ?? "none"
+                this.players[p.user_id].mods = p.mods
+                this.players[p.user_id].status = p.status
+                this.players[p.user_id].style = p.style
+                if (this.active) this.updateUI()
+            })
+        }
+
+        this.fetchChannelMessages(false)
+        if (this.active) this.updateUI()
     }
     updateMode() {
         // the '?? 0' bound after the property access, so a missing order==0 item

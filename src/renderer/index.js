@@ -659,20 +659,49 @@ document.getElementById('invite-ref-confirm').addEventListener('click', async ()
 // ── Connection status ──────────────────────────────────────────────────────
 const statusDot = document.getElementById('status-dot')
 const statusText = document.getElementById('status-text')
+let rejoiningRooms = false
 
-async function updateStatus() {
+async function rejoinOpenRooms() {
+    if (rejoiningRooms) return
+    const openIds = Object.keys(rooms)
+    if (openIds.length === 0) return
+    rejoiningRooms = true
+    try {
+        for (const rawId of openIds) {
+            const id = Number(rawId)
+            const target = rooms[id]
+            if (!target) continue
+            const result = await osu.JoinRoom(id)
+            if (!rooms[id]) continue
+            if (result.success && result.data) {
+                rooms[id].syncFromJoinResponse(result.data)
+            } else {
+                removeRoomLocal(rooms[id])
+                showToast(`Room ${id} could not be rejoined`)
+            }
+        }
+    } finally {
+        rejoiningRooms = false
+    }
+}
+
+async function updateStatus(reconnected = false) {
     const status = await window.api.GetConnectionStatus()
     let is_connected = status.data ? status.data.connected : false
-    if (is_connected && !connected) {
-        console.log(is_connected,connected, status)
-        refreshRoomList()
-    }
+    const justConnected = is_connected && !connected
     connected = is_connected;
     statusDot.classList.toggle('connected', connected)
     statusText.textContent = connected ? 'Connected' : 'Disconnected'
+    if (justConnected || (is_connected && reconnected)) {
+        console.log(is_connected, connected, status)
+        refreshRoomList()
+        if (reconnected || (justConnected && Object.keys(rooms).length > 0)) {
+            await rejoinOpenRooms()
+        }
+    }
 }
 updateStatus()
-setInterval(updateStatus, 5000)
+setInterval(() => updateStatus(false), 5000)
 
 // ── Room Setup ─────────────────────────────────────────────────────────────
 document.getElementById('make-room-btn').addEventListener('click', async () => {
@@ -871,8 +900,9 @@ window.api.api.onChatMessage(async buffer => {
     }
 })
 
-window.api.onConnectionUpdate(is_connected => {
-    updateStatus()
+window.api.onConnectionUpdate(payload => {
+    const isReconnected = typeof payload === 'object' && payload !== null ? Boolean(payload.reconnected) : false
+    updateStatus(isReconnected)
 })
 
 // just for personal use of testing
