@@ -43,6 +43,7 @@ export class Room {
         this.refs = {}
         this.known_teams = {}
         this.last_scores = null
+        this.score_generation = 0
         // thank you spaceman 
         // now it's beautiful
         this.max_participants = resp.max_participants || null
@@ -120,7 +121,7 @@ export class Room {
         this.max_participants = resp.max_participants || null
         this.player_slots = resp.state.slots ?? resp.players.map(p => p.user_id)
         this.type = resp.state.type ?? "head_to_head"
-        this.queue_mode = resp.queue_mode ?? "host_only"
+        this.queue_mode = resp.queue_mode ?? this.queue_mode ?? "host_only"
         this.locked = resp.state.locked ?? false
 
         const activePlayerIds = new Set(resp.players.map(p => p.user_id))

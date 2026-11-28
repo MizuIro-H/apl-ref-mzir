@@ -172,11 +172,12 @@ function waitForConfig(configWindow) {
 // this module has no Electron dependency.
 async function startOAuthFlow(createLoginWindow, createConfigPopup) {
     let config = readConfig()
+    let configNeedsSave = false
     if (config == null) {
         const configWindow = createConfigPopup()
         try {
             config = await waitForConfig(configWindow)
-            saveConfig(config)
+            configNeedsSave = true
         } finally {
             if (!configWindow.isDestroyed()) configWindow.close()
         }
@@ -194,6 +195,7 @@ async function startOAuthFlow(createLoginWindow, createConfigPopup) {
     console.log('Auth code received, exchanging for token...')
     const tokenData = await exchangeCodeForToken(code, config.client_id, config.client_secret)
     console.log('Token exchange response keys:', Object.keys(tokenData))
+    if (configNeedsSave) saveConfig(config)
     saveToken(tokenData)
     return tokenData.access_token
 }

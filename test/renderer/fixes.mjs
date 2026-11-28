@@ -454,7 +454,7 @@ function setupEnvironment() {
         emitEvent,
         emitChat: async (payload) => chatHandler(JSON.stringify(payload)),
         emitConnectionUpdate: (payload) => connectionUpdateHandler(payload),
-        flush: () => new Promise(r => setTimeout(r, 25))
+        flush: () => new Promise(r => realSetTimeout(r, 25))
     };
 }
 
@@ -700,5 +700,64 @@ describe("apl-ref regression fixes", async () => {
         assert.strictEqual(window.rooms()[101], undefined);
         assert.strictEqual(window.room(), null);
         assert.ok(env.byId.get("room-actions").classList.contains("hidden"));
+    });
+
+    it("handles review edge cases: remote password set, reconnect queue_mode retention, concurrent chat draft, and out-of-order scores", async () => {
+        window.switchRoom(102);
+        await env.flush();
+        window.room().password = "";
+        window.room().queue_mode = "all_players";
+
+        // Open settings when password is empty; another referee sets password remotely
+        await env.byId.get("settings-trigger").click();
+        window.room().password = "remote-pw";
+        env.byId.get("settings-name").value = "Renamed 102";
+        env.sentCommands.length = 0;
+        await env.byId.get("change-settings-btn").click();
+        const settingsCall = env.sentCommands.find(c => c[0] === "ChangeRoomSettings");
+        assert.ok(settingsCall);
+        assert.strictEqual("password" in settingsCall[2], false);
+
+        // Reconnect response omitting queue_mode keeps existing queue_mode
+        const rejoinWithoutQueueMode = makeRoomResponse(102);
+        delete rejoinWithoutQueueMode.queue_mode;
+        env.apiState.joinResponses[102] = { success: true, data: rejoinWithoutQueueMode };
+        env.emitConnectionUpdate({ connected: true, reconnected: true });
+        await env.flush();
+        assert.strictEqual(window.rooms()[102].queue_mode, "all_players");
+
+        // Typing a new draft while a previous SendMessage is in flight does not get wiped
+        let resolveSend;
+        env.apiState.sendMessageImpl = () => new Promise(r => { resolveSend = r; });
+        env.byId.get("chat-input").value = "first message";
+        const sendPromise = env.byId.get("chat-send-btn").click();
+        env.byId.get("chat-input").value = "next draft";
+        resolveSend({ success: true, data: {} });
+        await sendPromise;
+        assert.strictEqual(env.byId.get("chat-input").value, "next draft");
+        env.apiState.sendMessageImpl = async () => ({ success: true, data: {} });
+
+        // Out-of-order score responses do not overwrite the newer match scores
+        let resolveFirstScores;
+        let resolveSecondScores;
+        const origGetScores = window.api.api.GetScores;
+        window.api.api.GetScores = (roomId, playlistId) => {
+            if (playlistId === 701) return new Promise(r => { resolveFirstScores = r; });
+            return new Promise(r => { resolveSecondScores = r; });
+        };
+        env.emitEvent("MatchCompleted", { room_id: 102, playlist_item_id: 701 });
+        env.emitEvent("MatchCompleted", { room_id: 102, playlist_item_id: 702 });
+        resolveSecondScores({
+            success: true,
+            data: { scores: [{ user_id: 10, total_score: 900000, user: { username: "PlayerRed" } }] }
+        });
+        await env.flush();
+        resolveFirstScores({
+            success: true,
+            data: { scores: [{ user_id: 10, total_score: 100000, user: { username: "PlayerRed" } }] }
+        });
+        await env.flush();
+        assert.strictEqual(window.rooms()[102].last_scores.red_total, 900000);
+        window.api.api.GetScores = origGetScores;
     });
 });

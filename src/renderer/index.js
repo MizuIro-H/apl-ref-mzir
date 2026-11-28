@@ -202,8 +202,13 @@ async function cmdRunner(room_id, cmd, ...args) {
 
 // ── UI helpers ──────────────────────────────────────────────────────────────
 
+let settingsInitialPassword = ''
+
 function showSettingsDropdown() {
-    if (room) room.syncSettingsForm()
+    if (room) {
+        room.syncSettingsForm()
+        settingsInitialPassword = room.password ?? ''
+    }
     document.getElementById('settings-dropdown').classList.add('visible')
 }
 
@@ -384,6 +389,7 @@ function renderRoomScores(targetRoom) {
 async function addScore(room_id, playlist_id) {
     const targetRoom = rooms[room_id]
     if (!targetRoom) return
+    const gen = ++targetRoom.score_generation
     const head_to_head = targetRoom.type == "head_to_head"
     const teamSnapshot = { ...targetRoom.known_teams }
     for (const player of Object.values(targetRoom.players)) {
@@ -391,6 +397,7 @@ async function addScore(room_id, playlist_id) {
     }
 
     const res = await window.api.api.GetScores(room_id, playlist_id)
+    if (gen !== targetRoom.score_generation) return
     const scores = res?.data
     log.info(`Got scores from room ${room_id} and playlist ${playlist_id}`)
     console.log(scores)
@@ -771,8 +778,7 @@ document.getElementById('change-settings-btn').addEventListener('click', async (
         }
     }
     if (name) settings.name = name
-    const currentPassword = room.password ?? ''
-    if (password !== currentPassword) settings.password = password
+    if (password !== settingsInitialPassword) settings.password = password
     const result = await osu.ChangeRoomSettings(room.id, settings)
     if (!result.success) room.addSystemMsg(`Settings change failed. ${result.error ?? ""}`)
     hideSettingsDropdown()
@@ -838,7 +844,7 @@ document.getElementById('chat-send-btn').addEventListener('click', async () => {
     if (room?.chat_channel_id) {
         const res = await window.api.api.SendMessage(room.chat_channel_id, text)
         if (res?.success && !res.data?.error) {
-            input.value = ''
+            if (input.value.trim() === text) input.value = ''
         } else {
             const err = res?.error ?? res?.data?.error ?? 'Unknown error'
             room.addSystemMsg(`Failed to send message: ${err}`)
