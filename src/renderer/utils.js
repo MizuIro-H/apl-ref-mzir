@@ -44,7 +44,10 @@ export async function logEvent(name, data) {
         time.textContent += data.success ? " Succeeded" : " Failed"
         data = data.success ? data.data : data.error
     } else {
-        if (!keep_room_id.includes(name)) delete data.room_id // dont need since this client only works 1 room at a time
+        if (data && typeof data === 'object' && !keep_room_id.includes(name)) {
+            data = { ...data }
+            delete data.room_id // avoid mutating shared event payload
+        }
     }
     const logData = document.createElement('div');
     if (data == null) {data = ''}

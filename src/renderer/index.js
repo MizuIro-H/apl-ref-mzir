@@ -56,6 +56,7 @@ function activateNewRoom(roomData) {
     room.showRoomActions()
     room.updateUI()
     room.renderChat(true)
+    renderRoomScores(room)
 }
 
 function removeRoomLocal(targetRoom) {
@@ -98,6 +99,7 @@ function switchRoom(id) {
         room.showRoomActions()
         room.updateUI()
         room.renderChat(true)
+        renderRoomScores(room)
     }
     let tab = document.getElementById("tabs").querySelector(`[data-room_id="${id}"]`)
     tab?.querySelector("#notification")?.classList.add("hidden")
@@ -341,41 +343,94 @@ function removeAllScores() {
     const team_div = document.querySelectorAll(".score");
     for (const team of team_div) {
         team.querySelector('.score-players').innerHTML = ""
+        team.querySelector('.score-team-total').textContent = ""
+    }
+}
+
+function renderRoomScores(targetRoom) {
+    removeAllScores()
+    if (!targetRoom) return
+    const saved = targetRoom.last_scores
+    if (!saved) {
+        scoreMode(targetRoom.type == "head_to_head")
+        return
+    }
+    scoreMode(saved.head_to_head)
+    if (saved.head_to_head) {
+        for (const entry of saved.solo) {
+            addSoloScore(entry.username, entry.score)
+        }
+    } else {
+        for (const entry of saved.red) {
+            addTeamSoloScore(entry.username, entry.score, 'red')
+        }
+        for (const entry of saved.blue) {
+            addTeamSoloScore(entry.username, entry.score, 'blue')
+        }
+        for (const entry of saved.unknown) {
+            addSoloScore(`${entry.username} (unknown team)`, entry.score)
+        }
+        const teams = document.querySelectorAll(".score")
+        teams[0].querySelector('.score-team-total').textContent = saved.red_total.toLocaleString()
+        teams[1].querySelector('.score-team-total').textContent = saved.blue_total.toLocaleString()
     }
 }
 
 async function addScore(room_id, playlist_id) {
-    // this entire thing is kinda cooked
-    // TODO: decouple this and store the previous scores too
-    removeAllScores()
-    const head_to_head = document.getElementById('cur-match-type').textContent == "head_to_head"
-    scoreMode(head_to_head);
-    //const addFunc = head_to_head ? addSoloScore : addTeamSoloScore
-    let scores = (await window.api.api.GetScores(room_id, playlist_id)).data
+    const targetRoom = rooms[room_id]
+    if (!targetRoom) return
+    const head_to_head = targetRoom.type == "head_to_head"
+    const teamSnapshot = { ...targetRoom.known_teams }
+    for (const player of Object.values(targetRoom.players)) {
+        teamSnapshot[player.id] = player.team
+    }
+
+    const res = await window.api.api.GetScores(room_id, playlist_id)
+    const scores = res?.data
     log.info(`Got scores from room ${room_id} and playlist ${playlist_id}`)
     console.log(scores)
-    if (scores.error != null) {
-        logEvent('GetScores', scores)
-        return; // TODO idk if it failed then ggs
+    if (!res?.success || !scores || scores.error != null || !Array.isArray(scores.scores)) {
+        logEvent('GetScores', scores ?? res?.error ?? 'Failed to fetch scores')
+        return;
     }
-    let red_score = 0
-    let blue_score = 0
+
+    const solo = []
+    const red = []
+    const blue = []
+    const unknown = []
+    let red_total = 0
+    let blue_total = 0
+
     for (const score of scores.scores) {
+        const username = score.user?.username ?? String(score.user_id)
         if (head_to_head) {
-            addSoloScore(score.user.username, score.total_score)
+            solo.push({ username, score: score.total_score })
         } else {
-            const team = document.querySelector(`[data-user_id="${score.user_id}"]`).querySelector(".player-team").classList.contains('team-red') ? 'red' : 'blue'
-            if (team == 'red') red_score += score.total_score
-            if (team == 'blue') blue_score += score.total_score
-            addTeamSoloScore(score.user.username, score.total_score, team)
+            const team = teamSnapshot[score.user_id]
+            if (team == 'red') {
+                red_total += score.total_score
+                red.push({ username, score: score.total_score })
+            } else if (team == 'blue') {
+                blue_total += score.total_score
+                blue.push({ username, score: score.total_score })
+            } else {
+                unknown.push({ username, score: score.total_score })
+            }
         }
     }
-    if (!head_to_head) {
-        const teams = document.querySelectorAll(".score")
-        teams[0].querySelector('.score-team-total').textContent = red_score.toLocaleString()
-        teams[1].querySelector('.score-team-total').textContent = blue_score.toLocaleString()
+
+    targetRoom.last_scores = {
+        head_to_head,
+        solo,
+        red,
+        blue,
+        unknown,
+        red_total,
+        blue_total
     }
-    
+    if (targetRoom.active) {
+        renderRoomScores(targetRoom)
+    }
 }
 
 function int(id) { return parseInt(document.getElementById(id).value, 10) }
@@ -792,7 +847,8 @@ function commandHandler(message) {
 
 // ── Event listeners ────────────────────────────────────────────────────────
 window.api.on.MatchCompleted(info => {
-    addScore(room.id, info.playlist_item_id)
+    if (info?.room_id == null) return
+    addScore(info.room_id, info.playlist_item_id)
 })
 
 window.api.api.onChatMessage(async buffer => {

@@ -57,6 +57,8 @@ export class Room {
         this.mode = this.updateMode()
         this.players = {}
         this.refs = {}
+        this.known_teams = {}
+        this.last_scores = null
         // thank you spaceman 
         // now it's beautiful
         this.max_participants = resp.max_participants || null
@@ -72,6 +74,7 @@ export class Room {
             })
         }
         for (const p of resp.players) {
+            this.known_teams[p.user_id] = p.team ?? "none"
             this.GetUser(p.user_id, true).then(() => {
                 this.players[p.user_id].team = p.team ?? "none" // this is also set somewhere else but whatever
                 this.players[p.user_id].mods = p.mods
@@ -575,6 +578,7 @@ export class EventQueue {
                     if (this.room.type == "head_to_head") {
                         for (const player of Object.values(this.room.players)) {
                             player.team = "none"
+                            this.room.known_teams[player.id] = "none"
                         }
                     }
                     // server reports unlimited as null or 0 depending on
@@ -634,6 +638,7 @@ export class EventQueue {
                 // that would be f*cking sick ngl
                 } break;
                 case "UserTeamChanged": {
+                    this.room.known_teams[data.user_id] = data.team
                     if (this.room.players[data.user_id] == undefined) break;
                     this.room.players[data.user_id].team = data.team
                 } break;
@@ -644,6 +649,9 @@ export class EventQueue {
                     break;
                 case "MatchStarted": {
                     this.room.status = "Playing"
+                    for (const player of Object.values(this.room.players)) {
+                        this.room.known_teams[player.id] = player.team
+                    }
                 } break;
                 case "MatchAborted": {
                     this.room.status = "Aborted"
