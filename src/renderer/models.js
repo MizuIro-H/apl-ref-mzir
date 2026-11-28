@@ -266,31 +266,18 @@ export class Room {
 
         const edit_btn = clone.querySelector(".edit-playlist-btn")
         edit_btn.addEventListener('click', () => {
-            console.log("hi chat")
-            const modes = ["osu!", "taiko", "catch", "mania"]
-          
-            const textElements = edit_btn.parentNode.parentNode.parentNode.querySelectorAll(".playlist-item-text")
-            let beatmapId = ""
-            let requiredMods = ""
-            let allowedMods = ""
-            let freestyle = false
-            for (const el of textElements) {
-                const label = el.querySelector(".label").textContent
-                const value = el.querySelector(".value").textContent
-                if (label === "Beatmap ID") beatmapId = value
-                else if (label === "Required Mods") requiredMods = value
-                else if (label === "Allowed Mods") allowedMods = value
-                else if (label === "Freestyle") freestyle = value === "true"
-            }
-          
-            const rulesetText = edit_btn.parentNode.parentNode.parentNode.querySelector(".playlist-item-ruleset").textContent
-            const rulesetId = modes.indexOf(rulesetText)
-          
-            document.getElementById("popup-edit-beatmap-id").value = beatmapId
-            document.getElementById("popup-edit-ruleset-id").value = rulesetId >= 0 ? rulesetId : ""
-            document.getElementById("popup-edit-required-mods").value = requiredMods
-            document.getElementById("popup-edit-allowed-mods").value = allowedMods
-            document.getElementById("popup-edit-freestyle").checked = freestyle
+            const item = this.playlistItems[playlist_id]
+            const currentBeatmapId = item?.beatmap_id ?? beatmap_id
+            const currentRulesetId = item?.ruleset_id ?? ruleset_id
+            const currentRequiredMods = (item?.required_mods ?? required_mods).map(m => m.acronym).join(" ")
+            const currentAllowedMods = (item?.allowed_mods ?? allowed_mods).map(m => m.acronym).join(" ")
+            const currentFreestyle = Boolean(item?.freestyle ?? freestyle)
+
+            document.getElementById("popup-edit-beatmap-id").value = currentBeatmapId
+            document.getElementById("popup-edit-ruleset-id").value = currentRulesetId >= 0 ? currentRulesetId : ""
+            document.getElementById("popup-edit-required-mods").value = currentRequiredMods
+            document.getElementById("popup-edit-allowed-mods").value = currentAllowedMods
+            document.getElementById("popup-edit-freestyle").checked = currentFreestyle
             this.editing_playlist_item = playlist_id
             document.getElementById('edit-playlist-modal').classList.add('visible')
         })
@@ -462,6 +449,19 @@ export class Room {
         effect.play();
         tab?.querySelector("#notification")?.classList.remove("hidden")
     }
+    syncSettingsForm() {
+        document.getElementById('settings-name').value = this.name ?? ''
+        document.getElementById('settings-password').value = this.password ?? ''
+        // unlimited shows as a blank field rather than the string "null"
+        document.getElementById('settings-maximum-participants').value = this.max_participants ?? ''
+        setUnlimited('settings-unlimited', 'settings-maximum-participants', 'settings-slots-error', this.max_participants == null)
+        document.getElementsByName("match_type")[0].checked = this.type == "head_to_head"
+        document.getElementsByName("match_type")[1].checked = this.type != "head_to_head"
+        const queue_modes = ["host_only", "all_players", "all_players_round_robin"];
+        for (let [i, queue_checkbox] of document.getElementsByName("queue_mode").entries()) {
+            queue_checkbox.checked = this.queue_mode == queue_modes[i];
+        }
+    }
     updateUI() {
         if (!this.active) return
         // Players
@@ -487,16 +487,8 @@ export class Room {
         // Room Settings
         document.getElementById('room-name').textContent = this.name
         document.getElementById('cur-match-type').textContent = this.type
-        document.getElementById('settings-name').value = this.name
-        document.getElementById('settings-password').value = this.password
-        // unlimited shows as a blank field rather than the string "null"
-        document.getElementById('settings-maximum-participants').value = this.max_participants ?? ''
-        setUnlimited('settings-unlimited', 'settings-maximum-participants', 'settings-slots-error', this.max_participants == null)
-        document.getElementsByName("match_type")[0].checked = this.type == "head_to_head"
-        document.getElementsByName("match_type")[1].checked = this.type != "head_to_head"
-        const queue_modes = ["host_only", "all_players", "all_players_round_robin"];
-        for (let [i, queue_checkbox] of document.getElementsByName("queue_mode").entries()) {
-            queue_checkbox.checked = this.queue_mode == queue_modes[i];
+        if (!document.getElementById('settings-dropdown').classList.contains('visible')) {
+            this.syncSettingsForm()
         }
         // Required Mods
         let cur = Object.values(this.playlistItems).filter(y => y.order == 0)[0];

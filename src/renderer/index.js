@@ -197,8 +197,7 @@ async function cmdRunner(room_id, cmd, ...args) {
 // ── UI helpers ──────────────────────────────────────────────────────────────
 
 function showSettingsDropdown() {
-    document.getElementById('settings-name').value = room.name
-    document.getElementById('settings-password').value = room.password
+    if (room) room.syncSettingsForm()
     document.getElementById('settings-dropdown').classList.add('visible')
 }
 
@@ -540,22 +539,31 @@ document.getElementById('edit-playlist-remove').addEventListener('click', async 
 })
 
 
+function mergeExistingModSettings(acronyms, existingMods = []) {
+    const existingByAcronym = new Map(
+        existingMods.map(m => [m.acronym.toUpperCase(), m])
+    )
+    return acronyms.map(raw => {
+        const acronym = raw.toUpperCase()
+        const prev = existingByAcronym.get(acronym)
+        if (prev?.settings && Object.keys(prev.settings).length > 0) {
+            return { acronym, settings: { ...prev.settings } }
+        }
+        return { acronym }
+    })
+}
+
 document.getElementById('edit-playlist-confirm').addEventListener('click', async () => {
     const beatmap_id = parseInt(document.getElementById('popup-edit-beatmap-id').value, 10) || 0
     const ruleset_id = parseInt(document.getElementById('popup-edit-ruleset-id').value, 10) || 0
     const required_mod_lst = (document.getElementById('popup-edit-required-mods').value || '').split(' ').filter(m => m)
     const allowed_mod_lst = (document.getElementById('popup-edit-allowed-mods').value || '').split(' ').filter(m => m)
     const freestyle = document.getElementById('popup-edit-freestyle').checked
-    const required_mods = []
-    for (const mod of required_mod_lst) {
-        required_mods.push({acronym: mod})
-    }
-    const allowed_mods = []
-    for (const mod of allowed_mod_lst) {
-        allowed_mods.push({acronym: mod})
-    }
+    const existingItem = room.playlistItems[room.editing_playlist_item]
+    const required_mods = mergeExistingModSettings(required_mod_lst, existingItem?.required_mods)
+    const allowed_mods = mergeExistingModSettings(allowed_mod_lst, existingItem?.allowed_mods)
 
-    const result = await osu.EditPlaylistItem(room.id, {
+    await osu.EditPlaylistItem(room.id, {
         playlist_item_id: room.editing_playlist_item,
         beatmap_id,
         ruleset_id,
@@ -565,11 +573,11 @@ document.getElementById('edit-playlist-confirm').addEventListener('click', async
     })
   
     editPlaylistModal.classList.remove('visible')
-    document.getElementById('popup-beatmap-id').value = ''
-    document.getElementById('popup-ruleset-id').value = ''
-    document.getElementById('popup-required-mods').value = ''
-    document.getElementById('popup-allowed-mods').value = ''
-    document.getElementById('popup-freestyle').checked = false
+    document.getElementById('popup-edit-beatmap-id').value = ''
+    document.getElementById('popup-edit-ruleset-id').value = ''
+    document.getElementById('popup-edit-required-mods').value = ''
+    document.getElementById('popup-edit-allowed-mods').value = ''
+    document.getElementById('popup-edit-freestyle').checked = false
   
 })
 
@@ -757,7 +765,8 @@ document.getElementById('change-settings-btn').addEventListener('click', async (
         }
     }
     if (name) settings.name = name
-    if (password) settings.password = password
+    const currentPassword = room.password ?? ''
+    if (password !== currentPassword) settings.password = password
     const result = await osu.ChangeRoomSettings(room.id, settings)
     if (!result.success) room.addSystemMsg(`Settings change failed. ${result.error ?? ""}`)
     hideSettingsDropdown()
