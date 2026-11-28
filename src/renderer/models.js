@@ -75,7 +75,7 @@ export class Room {
         this.locked = resp.state.locked ?? false
 
         // "playing", "idle", etc
-        this.status = "Idle"
+        this.status = resp.players.some(p => p.status === "playing") ? "Playing" : "Idle"
         // i really need to think of a better way to do this
         this.editing_playlist_item = 0;
         this.showRoomActions()

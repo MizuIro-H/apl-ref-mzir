@@ -690,8 +690,8 @@ async function rejoinOpenRooms() {
             if (result.success && result.data) {
                 rooms[id].syncFromJoinResponse(result.data)
             } else {
-                removeRoomLocal(rooms[id])
-                showToast(`Room ${id} could not be rejoined`)
+                rooms[id].addSystemMsg(`Failed to rejoin room after reconnect: ${result.error ?? 'Unknown error'}`)
+                showToast(`Room ${id} failed to rejoin`)
             }
         }
     } finally {
