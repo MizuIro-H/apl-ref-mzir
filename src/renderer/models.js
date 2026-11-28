@@ -30,10 +30,20 @@ export class Room {
         this.msg_history = []
         window.api.api.GetChannelMessages(resp.chat_channel_id).then(x => {
             console.log(x)
+            if (!x?.success || !Array.isArray(x.data)) return
+            const existingIds = new Set(this.msg_history.map(m => m.id).filter(id => id != null))
+            const fetched = []
             for (let msg of x.data) {
-                this.msg_history.push({type: "chat", data: [msg.content, msg.sender.username, msg.sender.avatar_url, msg.timestamp], timestamp: msg.timestamp})
+                if (msg.message_id != null && existingIds.has(msg.message_id)) continue
+                fetched.push({
+                    id: msg.message_id ?? null,
+                    type: "chat",
+                    data: [msg.content, msg.sender.username, msg.sender.avatar_url, msg.timestamp],
+                    timestamp: msg.timestamp
+                })
             }
-            this.updateUI()
+            this.msg_history = [...fetched, ...this.msg_history]
+            if (this.active) this.renderChat(true)
         })
         this.name = resp.name
         this.password = resp.password
@@ -329,27 +339,66 @@ export class Room {
             this.timer_countdown_id = null;
         }
     }
-    addSystemMsg(msg) {
-        this.msg_history.push({type: "system", data: [msg], timestamp: new Date().toISOString()})
-        this.updateUI()
-    }
-    addChatMsg(msg, username, pfp, timestamp) {
-        timestamp = new Date(timestamp).toLocaleTimeString()
-        document.getElementById("no-messages")?.remove()
-        const template = document.getElementById("chat-message")
-        const clone = template.content.cloneNode(true);
-        
-        clone.querySelector('.chat-avatar').src = pfp
-        clone.querySelector('.chat-username').textContent = username
-        clone.querySelector('.chat-message').textContent = msg
-        clone.querySelector('.chat-timestamp').textContent = timestamp
-        
-        const chatbox = document.getElementById("chat-messages")
-        chatbox.appendChild(clone)
+    #createMessageNode(entry) {
+        if (entry.type == "chat") {
+            const [msg, username, pfp, rawTimestamp] = entry.data
+            const timestamp = new Date(rawTimestamp).toLocaleTimeString()
+            const template = document.getElementById("chat-message")
+            const clone = template.content.cloneNode(true)
 
-        if (chatbox.scrollHeight - chatbox.scrollTop - chatbox.clientHeight < 50) {
-            chatbox.scrollTop = chatbox.scrollHeight;
+            clone.querySelector('.chat-avatar').src = pfp
+            clone.querySelector('.chat-username').textContent = username
+            clone.querySelector('.chat-message').textContent = msg
+            clone.querySelector('.chat-timestamp').textContent = timestamp
+            return clone
         }
+        const template = document.getElementById("sys-message")
+        const clone = template.content.cloneNode(true)
+        clone.querySelector('.sys-message').textContent = Array.isArray(entry.data) ? entry.data.join(' ') : entry.data
+        return clone
+    }
+    appendMessage(entry) {
+        if (entry.id != null && this.msg_history.some(m => m.id === entry.id)) return
+        this.msg_history.push(entry)
+        if (!this.active) return
+
+        const chatbox = document.getElementById("chat-messages")
+        const wasAtBottom = chatbox.scrollHeight - chatbox.scrollTop - chatbox.clientHeight < 50
+        document.getElementById("no-messages")?.remove()
+        chatbox.appendChild(this.#createMessageNode(entry))
+
+        if (wasAtBottom) {
+            chatbox.scrollTop = chatbox.scrollHeight
+        }
+    }
+    renderChat(scrollToBottom = true) {
+        if (!this.active) return
+        const chatbox = document.getElementById("chat-messages")
+        const wasAtBottom = scrollToBottom || (chatbox.scrollHeight - chatbox.scrollTop - chatbox.clientHeight < 50)
+        const prevScrollTop = chatbox.scrollTop
+
+        if (this.msg_history.length === 0) {
+            chatbox.innerHTML = '<div id="no-messages" class="text-gray-500 dark:text-gray-400 text-sm italic">No messages yet...</div>'
+            return
+        }
+
+        const fragment = document.createDocumentFragment()
+        for (const entry of this.msg_history) {
+            fragment.appendChild(this.#createMessageNode(entry))
+        }
+        chatbox.replaceChildren(fragment)
+
+        if (wasAtBottom) {
+            chatbox.scrollTop = chatbox.scrollHeight
+        } else {
+            chatbox.scrollTop = prevScrollTop
+        }
+    }
+    addSystemMsg(msg) {
+        this.appendMessage({id: null, type: "system", data: [msg], timestamp: new Date().toISOString()})
+    }
+    addChatMsg(msg, username, pfp, timestamp, messageId = null) {
+        this.appendMessage({id: messageId, type: "chat", data: [msg, username, pfp, timestamp], timestamp})
     }
     sendNotification(type) { // type unused for now, all the same
         let tab = document.getElementById("tabs").querySelector(`[data-room_id="${this.id}"]`)
@@ -417,26 +466,6 @@ export class Room {
         // Match Status
         document.getElementById('cur-match-status').textContent = this.status
 
-        // Chat
-        document.getElementById("chat-messages").innerHTML = '<div id="no-messages" class="text-gray-500 dark:text-gray-400 text-sm italic">No messages yet...</div>'
-        for (const msg of this.msg_history) {
-            if (msg.type == "chat") {
-                this.addChatMsg(...msg.data)
-            } else if (msg.type == "system") {
-                document.getElementById("no-messages")?.remove()
-                const template = document.getElementById("sys-message")
-                const clone = template.content.cloneNode(true);
-                
-                clone.querySelector('.sys-message').textContent = msg.data
-                
-                const chatbox = document.getElementById("chat-messages")
-                chatbox.appendChild(clone)
-
-                if (chatbox.scrollHeight - chatbox.scrollTop - chatbox.clientHeight < 50) {
-                    chatbox.scrollTop = chatbox.scrollHeight;
-                }
-            }
-        }
         // Match Control
         if (this.status == "Playing") {
             document.getElementById("abort-match-btn").textContent = "Abort Match";

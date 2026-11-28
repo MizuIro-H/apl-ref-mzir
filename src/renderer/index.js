@@ -55,6 +55,7 @@ function switchRoom(id) {
                 hideRoomCreation()
                 room.showRoomActions()
                 room.updateUI()
+                room.renderChat(true)
             } else return
         })
     } else {
@@ -64,6 +65,7 @@ function switchRoom(id) {
         hideRoomCreation()
         room.showRoomActions()
         room.updateUI()
+        room.renderChat(true)
     }
     let tab = document.getElementById("tabs").querySelector(`[data-room_id="${id}"]`)
     tab.querySelector("#notification").classList.add("hidden")
@@ -602,6 +604,7 @@ document.getElementById('make-room-btn').addEventListener('click', async () => {
         room.queue = new EventQueue(room)
         hideRoomCreation()
         room.updateUI()
+        room.renderChat(true)
         refreshRoomList()
     }
 })
@@ -615,6 +618,7 @@ document.getElementById('join-room-btn').addEventListener('click', async () => {
         room.queue = new EventQueue(room)
         hideRoomCreation()
         room.updateUI()
+        room.renderChat(true)
     }
 })
 
@@ -698,14 +702,21 @@ document.getElementById('close-room-btn').addEventListener('click', async () => 
 // Messaging
 
 document.getElementById('chat-send-btn').addEventListener('click', async () => {
-    // str('chat-input')
-    if(commandHandler(str('chat-input').trim())) {
-        document.getElementById('chat-input').value = ''
+    const input = document.getElementById('chat-input')
+    const text = str('chat-input')
+    if (!text) return
+    if (commandHandler(text)) {
+        input.value = ''
         return;
     }
-    if (room.chat_channel_id != "" && str('chat-input').trim()) {
-        window.api.api.SendMessage(room.chat_channel_id, str('chat-input'))
-        document.getElementById('chat-input').value = ''
+    if (room?.chat_channel_id) {
+        const res = await window.api.api.SendMessage(room.chat_channel_id, text)
+        if (res?.success && !res.data?.error) {
+            input.value = ''
+        } else {
+            const err = res?.error ?? res?.data?.error ?? 'Unknown error'
+            room.addSystemMsg(`Failed to send message: ${err}`)
+        }
     } else {
         console.log("not sending msg")
     }
@@ -760,7 +771,7 @@ window.api.on.MatchCompleted(info => {
 window.api.api.onChatMessage(async buffer => {
     // need this for debugging because i suspect the problems are caused *before* making a room
     log.info("Chat Event:" + buffer)
-    if (!room?.chat_channel_id) return;
+    if (Object.keys(rooms).length === 0) return;
     const data = JSON.parse(buffer)
     if (data.event != "chat.message.new") {
         log.info("Not message:" + JSON.stringify(data))
@@ -770,13 +781,9 @@ window.api.api.onChatMessage(async buffer => {
     for (const msg of messages) {
         let r = Object.values(rooms).find(x => x.chat_channel_id == msg.channel_id)
         if (r != undefined) {
-            //console.log("ohmygah")
             console.log(msg.sender_id, msg.content)
-            let user = (await room.GetUser(msg.sender_id)).user
-            //room.addChatMsg(msg.content, user.username, user.avatar_url)
-            r.msg_history.push({type: "chat", data: [msg.content, user.username, user.avatar_url, msg.timestamp], timestamp: msg.timestamp})
-            room.updateUI() // TODO: remove this line
-            //if (!commandHandler(user.username, msg.content)) addChatMsg(msg.content, user.username, user.avatar_url)
+            let user = (await r.GetUser(msg.sender_id)).user
+            r.addChatMsg(msg.content, user.username, user.avatar_url, msg.timestamp, msg.message_id)
         }
     }
 })
