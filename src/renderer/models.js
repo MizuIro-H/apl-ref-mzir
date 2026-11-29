@@ -38,16 +38,24 @@ export class Room {
         this.playlistItems = {}
         this.played_playlist_items = {}
         this.last_completed_playlist_id = null
+        let latestPlayed = null
         for (const item of resp.playlist) {
             if (item.was_played) {
                 this.played_playlist_items[item.id] = item
-                if (this.last_completed_playlist_id == null || item.id > this.last_completed_playlist_id) {
-                    this.last_completed_playlist_id = item.id
+                const prevTime = Date.parse(latestPlayed?.played_at) || 0
+                const curTime = Date.parse(item.played_at) || 0
+                if (
+                    !latestPlayed ||
+                    (curTime > 0 && curTime >= prevTime) ||
+                    (curTime === 0 && prevTime === 0 && item.id > latestPlayed.id)
+                ) {
+                    latestPlayed = item
                 }
             } else {
                 this.playlistItems[item.id] = item
             }
         }
+        if (latestPlayed) this.last_completed_playlist_id = latestPlayed.id
         this.mode = this.updateMode()
         this.players = {}
         this.refs = {}
@@ -124,15 +132,28 @@ export class Room {
         this.name = resp.name
         this.password = resp.password
         this.playlistItems = {}
+        const hadCompletedId = this.last_completed_playlist_id != null
+        let fallbackLatestPlayed = null
         for (const item of resp.playlist) {
             if (item.was_played) {
                 this.played_playlist_items[item.id] = item
-                if (this.last_completed_playlist_id == null || item.id > this.last_completed_playlist_id) {
-                    this.last_completed_playlist_id = item.id
+                if (!hadCompletedId) {
+                    const prevTime = Date.parse(fallbackLatestPlayed?.played_at) || 0
+                    const curTime = Date.parse(item.played_at) || 0
+                    if (
+                        !fallbackLatestPlayed ||
+                        (curTime > 0 && curTime >= prevTime) ||
+                        (curTime === 0 && prevTime === 0 && item.id > fallbackLatestPlayed.id)
+                    ) {
+                        fallbackLatestPlayed = item
+                    }
                 }
             } else {
                 this.playlistItems[item.id] = item
             }
+        }
+        if (!hadCompletedId && fallbackLatestPlayed) {
+            this.last_completed_playlist_id = fallbackLatestPlayed.id
         }
         this.mode = this.updateMode()
         this.max_participants = resp.max_participants || null

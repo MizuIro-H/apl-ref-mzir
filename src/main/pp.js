@@ -48,15 +48,20 @@ function buildPerformanceArgs(score, mode) {
 
     const s = score.statistics && typeof score.statistics === 'object' ? score.statistics : null
     const hasNum = (keys) => s != null && keys.some(k => typeof s[k] === 'number')
+    const hasLegacyKeys = s != null && ['count_300', 'count_100', 'count_50', 'count_miss'].some(k => typeof s[k] === 'number')
 
     if (mode === 0 && hasNum(['great', 'ok', 'meh', 'miss', 'count_300', 'count_100', 'count_50', 'count_miss'])) {
         args.n300 = s.great ?? s.count_300 ?? 0
         args.n100 = s.ok ?? s.count_100 ?? 0
         args.n50 = s.meh ?? s.count_50 ?? 0
         args.misses = s.miss ?? s.count_miss ?? 0
-        if (typeof s.slider_tail_hit === 'number') args.sliderEndHits = s.slider_tail_hit
-        if (typeof s.large_tick_hit === 'number') args.largeTickHits = s.large_tick_hit
-        if (typeof s.small_tick_hit === 'number') args.smallTickHits = s.small_tick_hit
+        // osu!web omits zero-valued Lazer statistics keys, while rosu-pp defaults
+        // omitted slider counts to the beatmap maximum; explicitly pass 0 for Lazer scores.
+        if (!hasLegacyKeys) {
+            args.sliderEndHits = s.slider_tail_hit ?? 0
+            args.largeTickHits = s.large_tick_hit ?? 0
+            args.smallTickHits = s.small_tick_hit ?? 0
+        }
         if (score.passed === false) {
             const passed = args.n300 + args.n100 + args.n50 + args.misses
             if (passed > 0) args.passedObjects = passed
@@ -69,12 +74,13 @@ function buildPerformanceArgs(score, mode) {
             const passed = args.n300 + args.n100 + args.misses
             if (passed > 0) args.passedObjects = passed
         }
-    } else if (mode === 2 && hasNum(['great', 'large_tick_hit', 'small_tick_hit', 'small_tick_miss', 'miss', 'count_300', 'count_100', 'count_50', 'count_katu', 'count_miss'])) {
+    } else if (mode === 2 && hasNum(['great', 'large_tick_hit', 'large_tick_miss', 'small_tick_hit', 'small_tick_miss', 'miss', 'count_300', 'count_100', 'count_50', 'count_katu', 'count_miss'])) {
         args.n300 = s.great ?? s.count_300 ?? 0
         args.n100 = s.large_tick_hit ?? s.count_100 ?? 0
         args.n50 = s.small_tick_hit ?? s.count_50 ?? 0
         args.nKatu = s.small_tick_miss ?? s.count_katu ?? 0
-        args.misses = s.miss ?? s.count_miss ?? 0
+        // osu!catch counts missed fruits (miss) and missed droplets (large_tick_miss) together.
+        args.misses = (s.miss ?? s.count_miss ?? 0) + (s.large_tick_miss ?? 0)
         if (score.passed === false) {
             const passed = args.n300 + args.n100 + args.misses
             if (passed > 0) args.passedObjects = passed

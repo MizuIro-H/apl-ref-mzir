@@ -1,7 +1,7 @@
 // ── Theme Toggle ────────────────────────────────────────────────────────────
 
 import { User, Event, EventQueue, Room } from "./models.js"
-import { idFromUsername, osu, logEvent, MODS, confirmUI, log, showSlotsError, isUnlimited, setUnlimited, refreshRoomList, showToast, setActiveEventRoom } from "./utils.js"
+import { idFromUsername, osu, GetBeatmap, logEvent, MODS, confirmUI, log, showSlotsError, isUnlimited, setUnlimited, refreshRoomList, showToast, setActiveEventRoom } from "./utils.js"
 import { handleModChange, parsePlaylistMods } from "./modHandler.js";
 
 window.console.error = (...args) => {
@@ -104,6 +104,8 @@ document.getElementById('room-badge').addEventListener('click', () => {
     }
 })
 
+let manualRefreshing = false
+
 document.getElementById('refresh-room-btn').addEventListener('click', async () => {
     const target = room
     if (!target) return
@@ -111,21 +113,24 @@ document.getElementById('refresh-room-btn').addEventListener('click', async () =
     if (btn.disabled) return
     btn.disabled = true
     btn.textContent = 'Refreshing…'
+    manualRefreshing = true
     try {
-        const result = await osu.JoinRoom(target.id)
-        if (result.success && result.data) {
-            if (rooms[target.id]) {
-                rooms[target.id].syncFromJoinResponse(result.data)
-                if (rooms[target.id].last_completed_playlist_id != null) {
-                    await addScore(target.id, rooms[target.id].last_completed_playlist_id, { allowRetry: false })
-                }
-            }
-            refreshRoomList()
-            showToast("Room refreshed!")
-        } else {
-            showToast(`Refresh failed: ${result.error ?? "Unknown error"}`)
+        // Reconnect SignalR first so the server cleanly leaves existing room
+        // associations before rejoining (re-calling JoinRoom on an active
+        // connection throws UserAlreadyInRoomException and unsubscribes the ref).
+        const reconnectRes = await window.api.Reconnect()
+        if (!reconnectRes?.success) {
+            showToast(`Refresh failed: ${reconnectRes?.error ?? "Reconnect failed"}`)
+            return
         }
+        await rejoinOpenRooms()
+        if (rooms[target.id]?.last_completed_playlist_id != null) {
+            await addScore(target.id, rooms[target.id].last_completed_playlist_id, { allowRetry: false })
+        }
+        refreshRoomList()
+        showToast("Room refreshed!")
     } finally {
+        manualRefreshing = false
         btn.disabled = false
         btn.textContent = '↻ Refresh'
     }
@@ -446,19 +451,27 @@ function renderRoomScores(targetRoom) {
     }
 }
 
-async function addScore(room_id, playlist_id, { allowRetry = true } = {}) {
+async function addScore(room_id, playlist_id, {
+    allowRetry = true,
+    teamSnapshot: providedTeamSnapshot = null,
+    head_to_head: providedHeadToHead = null,
+    expectedPlayers: providedExpectedPlayers = null
+} = {}) {
     const targetRoom = rooms[room_id]
     if (!targetRoom) return
     targetRoom.last_completed_playlist_id = playlist_id
     const gen = ++targetRoom.score_generation
-    const head_to_head = targetRoom.type == "head_to_head"
-    const teamSnapshot = { ...targetRoom.known_teams }
-    const expectedPlayers = Object.values(targetRoom.players).filter(
+    const head_to_head = providedHeadToHead ?? (targetRoom.type == "head_to_head")
+    let teamSnapshot = providedTeamSnapshot
+    if (!teamSnapshot) {
+        teamSnapshot = { ...targetRoom.known_teams }
+        for (const player of Object.values(targetRoom.players)) {
+            teamSnapshot[player.id] = player.team
+        }
+    }
+    const expectedPlayers = providedExpectedPlayers ?? Object.values(targetRoom.players).filter(
         p => p.status === 'playing' || p.status === 'finished_play'
     ).length
-    for (const player of Object.values(targetRoom.players)) {
-        teamSnapshot[player.id] = player.team
-    }
     const playlistItem = targetRoom.played_playlist_items?.[playlist_id] ?? targetRoom.playlistItems?.[playlist_id]
     const fallbackBeatmapId = playlistItem?.beatmap_id ?? null
     const fallbackRulesetId = playlistItem?.ruleset_id ?? targetRoom.mode ?? 0
@@ -473,7 +486,12 @@ async function addScore(room_id, playlist_id, { allowRetry = true } = {}) {
         if (allowRetry) {
             setTimeout(() => {
                 if (rooms[room_id] === targetRoom && targetRoom.score_generation === gen) {
-                    addScore(room_id, playlist_id, { allowRetry: false })
+                    addScore(room_id, playlist_id, {
+                        allowRetry: false,
+                        teamSnapshot,
+                        head_to_head,
+                        expectedPlayers
+                    })
                 }
             }, 2000)
         }
@@ -523,7 +541,12 @@ async function addScore(room_id, playlist_id, { allowRetry = true } = {}) {
     if (allowRetry && (sortedScores.length === 0 || (expectedPlayers > 0 && sortedScores.length < expectedPlayers))) {
         setTimeout(() => {
             if (rooms[room_id] === targetRoom && targetRoom.score_generation === gen) {
-                addScore(room_id, playlist_id, { allowRetry: false })
+                addScore(room_id, playlist_id, {
+                    allowRetry: false,
+                    teamSnapshot,
+                    head_to_head,
+                    expectedPlayers
+                })
             }
         }, 2000)
     }
@@ -600,7 +623,13 @@ document.getElementById('add-playlist-cancel').addEventListener('click', () => {
 document.getElementById('add-playlist-confirm').addEventListener('click', async () => {
     const beatmap_id = parseInt(document.getElementById('popup-beatmap-id').value, 10) || 0
     const rawRuleset = String(document.getElementById('popup-ruleset-id').value ?? '').trim()
-    const ruleset_id = rawRuleset === '' ? (room?.mode ?? 0) : parseInt(rawRuleset, 10)
+    let ruleset_id = 0
+    if (rawRuleset !== '') {
+        ruleset_id = parseInt(rawRuleset, 10)
+    } else if (beatmap_id > 0) {
+        const bm = await GetBeatmap(beatmap_id)
+        ruleset_id = Number.isInteger(bm?.mode_int) ? bm.mode_int : 0
+    }
     const parsedMods = parsePlaylistMods(
         document.getElementById('popup-required-mods').value,
         document.getElementById('popup-allowed-mods').value,
@@ -805,9 +834,11 @@ async function updateStatus(reconnected = false) {
     statusText.textContent = connected ? 'Connected' : 'Disconnected'
     if (justConnected || (is_connected && reconnected)) {
         console.log(is_connected, connected, status)
-        refreshRoomList()
-        if (reconnected || (justConnected && Object.keys(rooms).length > 0)) {
-            await rejoinOpenRooms()
+        if (!manualRefreshing) {
+            refreshRoomList()
+            if (reconnected || (justConnected && Object.keys(rooms).length > 0)) {
+                await rejoinOpenRooms()
+            }
         }
     }
 }

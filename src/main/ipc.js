@@ -180,6 +180,10 @@ function setupIpcHandlers(getRefereeClient) {
         return { connected: client?.connected || false }
     }))
 
+    ipcMain.handle('Reconnect', createHandler(getRefereeClient, async (client) => {
+        return await client.reconnect()
+    }))
+
 }
 
 function setupWSEvents(accessToken, sendFunc) {

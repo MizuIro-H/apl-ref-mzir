@@ -19,6 +19,7 @@ ipcRenderer.invoke('get-api-data').then(API_DATA => {
         send: api,
     
         GetConnectionStatus: () => ipcRenderer.invoke('GetConnectionStatus'),
+        Reconnect: () => ipcRenderer.invoke('Reconnect'),
         onConnectionUpdate: (callback) => {
             ipcRenderer.on('connection-update', (event, is_connected) => callback(is_connected))
         },

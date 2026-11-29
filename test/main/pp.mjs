@@ -120,6 +120,16 @@ describe("rosu-pp-js local Lazer PP calculation", () => {
         assert.ok(dt110PP > nmPP, `Expected DT[1.10] (${dt110PP}) > NM (${nmPP})`);
         assert.ok(dt150PP > dt110PP, `Expected DT[1.5] (${dt150PP}) > DT[1.10] (${dt110PP})`);
         assert.ok(daPP > nmPP, `Expected harder DA (${daPP}) > NM (${nmPP})`);
+
+        // Omitted slider_tail_hit (serialized as absent by osu!web when 0) must not get full slider-end credit
+        const zeroSliderEndPP = calculateScorePP(SAMPLE_OSU_MAP, {
+            ruleset_id: 0,
+            max_combo: 16,
+            passed: true,
+            mods: [],
+            statistics: { great: 14, ok: 1, meh: 0, miss: 0 }
+        }, 0);
+        assert.ok(zeroSliderEndPP < nmPP, `Expected 0 slider tails (${zeroSliderEndPP}) < hit slider tail (${nmPP})`);
     });
 
     it("supports converts (taiko/catch), mania, fail plays, and accuracy fallback", () => {
@@ -130,12 +140,19 @@ describe("rosu-pp-js local Lazer PP calculation", () => {
             mods: [],
             statistics: { great: 12, ok: 2, miss: 1 }
         }, 1);
-        const catchPP = calculateScorePP(SAMPLE_OSU_MAP, {
+        const catchNoDropMissPP = calculateScorePP(SAMPLE_OSU_MAP, {
             ruleset_id: 2,
             max_combo: 12,
             passed: true,
             mods: [],
-            statistics: { great: 13, large_tick_hit: 1, small_tick_hit: 2, small_tick_miss: 0, miss: 1 }
+            statistics: { great: 13, large_tick_hit: 2, small_tick_hit: 2, small_tick_miss: 0, miss: 0 }
+        }, 2);
+        const catchWithDropMissPP = calculateScorePP(SAMPLE_OSU_MAP, {
+            ruleset_id: 2,
+            max_combo: 12,
+            passed: true,
+            mods: [],
+            statistics: { great: 13, large_tick_hit: 1, large_tick_miss: 1, small_tick_hit: 2, small_tick_miss: 0, miss: 0 }
         }, 2);
         const maniaPP = calculateScorePP(SAMPLE_MANIA_MAP, {
             ruleset_id: 3,
@@ -158,7 +175,8 @@ describe("rosu-pp-js local Lazer PP calculation", () => {
         }, 0);
 
         assert.ok(taikoPP > 0);
-        assert.ok(catchPP > 0);
+        assert.ok(catchNoDropMissPP > 0);
+        assert.ok(catchWithDropMissPP < catchNoDropMissPP, `Expected large_tick_miss penalty (${catchWithDropMissPP}) < no miss (${catchNoDropMissPP})`);
         assert.ok(maniaPP > 0);
         assert.ok(failPP >= 0 && Number.isFinite(failPP));
         assert.ok(accFallbackPP > 0);

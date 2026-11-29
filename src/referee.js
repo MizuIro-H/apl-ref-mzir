@@ -18,13 +18,14 @@ class RefereeClient {
         this.reconnectAttempts = 0
         this.reconnectTimer = null
         this.disposing = false
+        this.manualReconnecting = false
     }
     setConnected(val, reconnected = false) {
         this.connected = val
         this.sendToRenderer('connection-update', { connected: val, reconnected })
     }
     scheduleReconnect() {
-        if (this.disposing || this.reconnectTimer) return
+        if (this.disposing || this.manualReconnecting || this.reconnectTimer) return
         const delay = Math.min(1000 * (2 ** this.reconnectAttempts), 16_000)
         this.reconnectAttempts += 1
         console.log(`Scheduling referee server reconnect in ${delay}ms...`)
@@ -33,19 +34,46 @@ class RefereeClient {
             await this.startConnection()
         }, delay)
     }
-    async startConnection() {
-        if (this.disposing || !this.connection) return
+    async startConnection({ notifyReconnected = true } = {}) {
+        if (this.disposing || !this.connection) return false
         try {
             await this.connection.start()
             const isReconnect = this.hasConnectedOnce
             this.hasConnectedOnce = true
             this.reconnectAttempts = 0
-            this.setConnected(true, isReconnect)
+            this.setConnected(true, notifyReconnected && isReconnect)
             console.log(isReconnect ? 'Reconnected to referee server' : 'Connected to referee server')
+            return true
         } catch (err) {
             console.error('Failed to connect:', err)
             this.setConnected(false)
             this.scheduleReconnect()
+            return false
+        }
+    }
+    async reconnect() {
+        if (this.disposing || !this.connection) {
+            throw new Error('Referee client not initialized')
+        }
+        if (this.reconnectTimer) {
+            clearTimeout(this.reconnectTimer)
+            this.reconnectTimer = null
+        }
+        this.manualReconnecting = true
+        try {
+            try {
+                await this.connection.stop()
+            } catch (err) {
+                console.warn('Error stopping connection during manual reconnect:', err)
+            }
+            this.setConnected(false)
+            const ok = await this.startConnection({ notifyReconnected: false })
+            if (!ok) {
+                throw new Error('Failed to reconnect to referee server')
+            }
+            return { reconnected: true }
+        } finally {
+            this.manualReconnecting = false
         }
     }
     async connect() {
@@ -61,7 +89,7 @@ class RefereeClient {
         setupEventHandlers(this.connection, {
             onClose: () => {
                 this.setConnected(false)
-                if (!this.disposing) this.scheduleReconnect()
+                if (!this.disposing && !this.manualReconnecting) this.scheduleReconnect()
             },
             onReconnecting: () => {
                 this.setConnected(false)

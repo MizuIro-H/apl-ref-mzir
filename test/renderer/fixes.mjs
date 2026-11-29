@@ -399,6 +399,10 @@ function setupEnvironment() {
             send: sendApi,
             on: onApi,
             GetConnectionStatus: async () => ({ success: true, data: { connected: apiState.connected } }),
+            Reconnect: async () => {
+                sentCommands.push(["Reconnect"]);
+                return { success: true, data: { reconnected: true } };
+            },
             onConnectionUpdate: (cb) => { connectionUpdateHandler = cb; },
             api: {
                 onChatMessage: (cb) => { chatHandler = cb; },
@@ -409,7 +413,7 @@ function setupEnvironment() {
                     sentMessages.push([ch, msg]);
                     return apiState.sendMessageImpl(ch, msg);
                 },
-                GetBeatmap: async (id) => ({ success: true, data: { beatmapset: { title: `Map ${id}` }, version: "Insane" } }),
+                GetBeatmap: async (id) => ({ success: true, data: { beatmapset: { title: `Map ${id}` }, version: "Insane", mode_int: 0 } }),
                 GetScores: async (roomId, playlistId) => {
                     sentCommands.push(["GetScores", roomId, playlistId]);
                     return apiState.scoresResponses[`${roomId}:${playlistId}`] ?? { success: true, data: { scores: [] } };
@@ -875,7 +879,7 @@ describe("apl-ref regression fixes", async () => {
         assert.strictEqual(window.rooms()[104].active, false);
         window.osu.JoinRoom = origJoin;
 
-        // Force Refresh on 103 syncs room name and pulls scores + PP for latest played playlist item (603)
+        // Force Refresh reconnects SignalR first, rejoins open rooms, and keeps actual last completed item (not higher ID)
         window.switchRoom(103);
         await env.flush();
         env.apiState.joinResponses[103] = {
@@ -892,14 +896,36 @@ describe("apl-ref regression fixes", async () => {
                         freestyle: false,
                         required_mods: [],
                         allowed_mods: []
+                    },
+                    {
+                        id: 605,
+                        order: 1,
+                        beatmap_id: 55556,
+                        ruleset_id: 0,
+                        was_played: true,
+                        freestyle: false,
+                        required_mods: [],
+                        allowed_mods: []
                     }
                 ]
             })
         };
+        env.sentCommands.length = 0;
         await env.byId.get("refresh-room-btn").click();
         await env.flush();
+        assert.strictEqual(env.sentCommands[0][0], "Reconnect");
         assert.strictEqual(window.rooms()[103].name, "Room 103 Force Refreshed");
+        assert.strictEqual(window.rooms()[103].last_completed_playlist_id, 603);
         assert.strictEqual(window.rooms()[103].last_scores.red_total, 888888);
         assert.strictEqual(env.root.querySelectorAll(".score")[0].querySelector(".score-player-pp").textContent, "410.2 pp");
+
+        // Burst of 250 events in room 102 must not evict room 103's event history
+        for (let i = 0; i < 250; i++) {
+            env.emitEvent("CountdownStopped", { room_id: 102 });
+        }
+        window.switchRoom(103);
+        await env.flush();
+        const preserved103 = env.byId.get("event-log").children.map(c => c.children[0].textContent).join("|");
+        assert.ok(preserved103.includes("MatchAborted"));
     });
 });

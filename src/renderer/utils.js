@@ -24,8 +24,9 @@ export async function GetBeatmap(beatmap_id) {
 }
 
 
-const eventHistory = [];
-const MAX_EVENT_HISTORY = 500;
+const eventBuckets = new Map();
+const MAX_EVENTS_PER_BUCKET = 200;
+let eventSeq = 0;
 let activeEventRoomId = null;
 
 function shouldShowEventForRoom(entryRoomId, activeRoomId) {
@@ -33,11 +34,22 @@ function shouldShowEventForRoom(entryRoomId, activeRoomId) {
     return entryRoomId == null || entryRoomId === activeRoomId;
 }
 
+function getVisibleEvents(activeRoomId) {
+    if (activeRoomId == null) {
+        return Array.from(eventBuckets.values())
+            .flat()
+            .sort((a, b) => b.seq - a.seq);
+    }
+    const globalEvents = eventBuckets.get(null) ?? [];
+    const roomEvents = eventBuckets.get(activeRoomId) ?? [];
+    return [...globalEvents, ...roomEvents].sort((a, b) => b.seq - a.seq);
+}
+
 export function setActiveEventRoom(roomId) {
     activeEventRoomId = roomId ?? null;
     const log_div = document.getElementById('event-log');
     if (!log_div) return;
-    const matching = eventHistory.filter(item => shouldShowEventForRoom(item.roomId, activeEventRoomId));
+    const matching = getVisibleEvents(activeEventRoomId);
     if (matching.length === 0) {
         log_div.innerHTML = '<div class="event-placeholder">No events yet…</div>';
         return;
@@ -89,11 +101,17 @@ export async function logEvent(name, data, explicitRoomId = null) {
     entry.append(time)
     entry.append(logData)
     if (!ignore_event.includes(name)) {
-        eventHistory.unshift({ roomId, entry });
-        if (eventHistory.length > MAX_EVENT_HISTORY) {
-            eventHistory.pop();
+        const bucketKey = roomId ?? null;
+        let bucket = eventBuckets.get(bucketKey);
+        if (!bucket) {
+            bucket = [];
+            eventBuckets.set(bucketKey, bucket);
         }
-        if (shouldShowEventForRoom(roomId, activeEventRoomId)) {
+        bucket.unshift({ seq: ++eventSeq, roomId: bucketKey, entry });
+        if (bucket.length > MAX_EVENTS_PER_BUCKET) {
+            bucket.pop();
+        }
+        if (shouldShowEventForRoom(bucketKey, activeEventRoomId)) {
             const log_div = document.getElementById('event-log');
             const placeholder = log_div.querySelector('.event-placeholder');
             if (placeholder) placeholder.remove();
