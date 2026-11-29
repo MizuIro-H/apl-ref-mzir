@@ -1,4 +1,4 @@
-import { idFromUsername, osu, GetBeatmap, MODS, confirmUI, setUnlimited, refreshRoomList } from './utils.js'
+import { idFromUsername, osu, GetBeatmap, MODS, confirmUI, setUnlimited, refreshRoomList, setActiveEventRoom } from './utils.js'
 import { formatModForInput } from './modHandler.js'
 
 function hideRoomActions() {
@@ -23,9 +23,9 @@ export class User {
 
 export class Room {
     // stores all information about a room
-    constructor(resp) { // RoomJoinedResponse data 
+    constructor(resp, { autoShow = true } = {}) { // RoomJoinedResponse data 
         this.queue = null
-        this.active = true // if it's currently showing itself
+        this.active = autoShow // if it's currently showing itself
         this.id = resp.room_id 
         this.chat_channel_id = resp.chat_channel_id
         this.msg_history = []
@@ -36,8 +36,17 @@ export class Room {
         // they started drawing into is still the current one
         this.ui_generation = 0
         this.playlistItems = {}
+        this.played_playlist_items = {}
+        this.last_completed_playlist_id = null
         for (const item of resp.playlist) {
-            if (!item.was_played) this.playlistItems[item.id] = item
+            if (item.was_played) {
+                this.played_playlist_items[item.id] = item
+                if (this.last_completed_playlist_id == null || item.id > this.last_completed_playlist_id) {
+                    this.last_completed_playlist_id = item.id
+                }
+            } else {
+                this.playlistItems[item.id] = item
+            }
         }
         this.mode = this.updateMode()
         this.players = {}
@@ -80,7 +89,7 @@ export class Room {
         this.status = resp.players.some(p => p.status === "playing") ? "Playing" : "Idle"
         // i really need to think of a better way to do this
         this.editing_playlist_item = 0;
-        this.showRoomActions()
+        if (autoShow) this.showRoomActions()
 
         this.timer_countdown_id = null
         
@@ -116,7 +125,14 @@ export class Room {
         this.password = resp.password
         this.playlistItems = {}
         for (const item of resp.playlist) {
-            if (!item.was_played) this.playlistItems[item.id] = item
+            if (item.was_played) {
+                this.played_playlist_items[item.id] = item
+                if (this.last_completed_playlist_id == null || item.id > this.last_completed_playlist_id) {
+                    this.last_completed_playlist_id = item.id
+                }
+            } else {
+                this.playlistItems[item.id] = item
+            }
         }
         this.mode = this.updateMode()
         this.max_participants = resp.max_participants || null
@@ -337,8 +353,8 @@ export class Room {
     async #addVerboseMods(user_id, mods) {
         const gen = this.ui_generation
         let user = await this.GetUser(user_id, true)
-        // GetUser can hit the api; return if the UI was rebuilt while we waited
-        if (gen !== this.ui_generation) return
+        // GetUser can hit the api; return if room was switched or UI was rebuilt while we waited
+        if (!this.active || gen !== this.ui_generation) return
         const verboseMods = document.getElementById("mods-verbose-container");
         const cur = verboseMods.querySelector(`[data-user_id="${user_id}"]`)
         const template = document.getElementById("player-mods-verbose");
@@ -480,6 +496,7 @@ export class Room {
         // invalidates any async render still on the way from a previous call
         this.ui_generation++
         document.getElementById("player-list").innerHTML = ''
+        document.getElementById("mods-verbose-container").innerHTML = ''
         for (const pid of this.player_slots) { // ordered properly
             const player = this.players[pid] ?? this.refs[pid]
             if (!pid || !player) { // empty slot
@@ -536,11 +553,13 @@ export class Room {
         document.getElementById("playlist-items").innerHTML = ""
         const req_mods_div = document.getElementById('req-verbose-mods')
         req_mods_div.querySelector(".mods-list").innerHTML = ""
+        document.getElementById("mods-verbose-container").innerHTML = ""
         document.getElementById("player-list").innerHTML = ''
         hideRoomActions()
         document.getElementById('room-setup').classList.remove('hidden')
 
         document.getElementById("chat-messages").innerHTML = '<div id="no-messages" class="text-gray-500 dark:text-gray-400 text-sm italic">No messages yet...</div>'
+        setActiveEventRoom(null)
         refreshRoomList()
     }
     close() {
@@ -663,6 +682,8 @@ export class EventQueue {
                 } break;
                 case "PlaylistItemAdded": {
                     if (data.playlist_item.was_played) {
+                        this.room.played_playlist_items[data.playlist_item.id] = data.playlist_item
+                        this.room.last_completed_playlist_id = data.playlist_item.id
                         delete this.room.playlistItems[data.playlist_item.id]
                     } else {
                         this.room.playlistItems[data.playlist_item.id] = data.playlist_item
@@ -670,8 +691,14 @@ export class EventQueue {
                 } break;
                 case "PlaylistItemChanged": {
                     if (data.playlist_item.was_played) {
+                        this.room.played_playlist_items[data.playlist_item.id] = {
+                            ...(this.room.playlistItems[data.playlist_item.id] ?? {}),
+                            ...data.playlist_item
+                        }
+                        this.room.last_completed_playlist_id = data.playlist_item.id
                         delete this.room.playlistItems[data.playlist_item.id]
                     } else {
+                        this.room.playlistItems[data.playlist_item.id] ??= {}
                         Object.keys(data.playlist_item).forEach(key => {
                             this.room.playlistItems[data.playlist_item.id][key] = data.playlist_item[key]
                         })

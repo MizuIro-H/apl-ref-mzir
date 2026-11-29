@@ -1,7 +1,7 @@
 // ── Theme Toggle ────────────────────────────────────────────────────────────
 
 import { User, Event, EventQueue, Room } from "./models.js"
-import { idFromUsername, osu, logEvent, MODS, confirmUI, log, showSlotsError, isUnlimited, setUnlimited, refreshRoomList, showToast } from "./utils.js"
+import { idFromUsername, osu, logEvent, MODS, confirmUI, log, showSlotsError, isUnlimited, setUnlimited, refreshRoomList, showToast, setActiveEventRoom } from "./utils.js"
 import { handleModChange, parsePlaylistMods } from "./modHandler.js";
 
 window.console.error = (...args) => {
@@ -37,26 +37,46 @@ window.beatmaps = {}; // global cause like
 let rooms = {};
 let room_ids = [] // TODO: unused? moved to utils.js
 let room;
+let desiredRoomId = null;
+const pendingJoins = new Map();
 let connected = false;
 
 window.api.api.GetSelf().then (x => {
     window.me = x.data
 })
 
-function activateNewRoom(roomData) {
-    if (room != undefined) room.active = false
-    room = new Room(roomData)
-    rooms[roomData.room_id] = room
-    room.queue = new EventQueue(room, (kickedRoomId, wasActive) => {
+function ensureRoomInstance(roomData) {
+    if (rooms[roomData.room_id]) {
+        rooms[roomData.room_id].syncFromJoinResponse(roomData)
+        return rooms[roomData.room_id]
+    }
+    const created = new Room(roomData, { autoShow: false })
+    rooms[roomData.room_id] = created
+    created.queue = new EventQueue(created, (kickedRoomId, wasActive) => {
         delete rooms[kickedRoomId]
         if (room?.id === kickedRoomId) room = null
+        if (desiredRoomId === kickedRoomId) desiredRoomId = null
         if (!wasActive) refreshRoomList()
     })
+    return created
+}
+
+function showRoom(targetRoom) {
+    if (room != undefined && room !== targetRoom) room.active = false
+    room = targetRoom
+    room.active = true
+    desiredRoomId = room.id
     hideRoomCreation()
     room.showRoomActions()
+    setActiveEventRoom(room.id)
     room.updateUI()
     room.renderChat(true)
     renderRoomScores(room)
+}
+
+function activateNewRoom(roomData) {
+    const target = ensureRoomInstance(roomData)
+    showRoom(target)
 }
 
 function removeRoomLocal(targetRoom) {
@@ -65,6 +85,7 @@ function removeRoomLocal(targetRoom) {
     const wasActive = room === targetRoom
     targetRoom.stopTimer(true)
     delete rooms[id]
+    if (desiredRoomId === id) desiredRoomId = null
     if (wasActive) {
         targetRoom.hideUI()
         room = null
@@ -83,60 +104,92 @@ document.getElementById('room-badge').addEventListener('click', () => {
     }
 })
 
-function switchRoom(id) {
-    if (rooms[id] == undefined) {
-        // room hasn't been joined yet bleh
-        osu.JoinRoom(id).then((result) => {
-            if (result.success) {
-                activateNewRoom(result.data)
-            } else return
-        })
-    } else {
-        if (room != undefined) room.active = false
-        room = rooms[id]
-        room.active = true
-        hideRoomCreation()
-        room.showRoomActions()
-        room.updateUI()
-        room.renderChat(true)
-        renderRoomScores(room)
+document.getElementById('refresh-room-btn').addEventListener('click', async () => {
+    const target = room
+    if (!target) return
+    const btn = document.getElementById('refresh-room-btn')
+    if (btn.disabled) return
+    btn.disabled = true
+    btn.textContent = 'Refreshing…'
+    try {
+        const result = await osu.JoinRoom(target.id)
+        if (result.success && result.data) {
+            if (rooms[target.id]) {
+                rooms[target.id].syncFromJoinResponse(result.data)
+                if (rooms[target.id].last_completed_playlist_id != null) {
+                    await addScore(target.id, rooms[target.id].last_completed_playlist_id, { allowRetry: false })
+                }
+            }
+            refreshRoomList()
+            showToast("Room refreshed!")
+        } else {
+            showToast(`Refresh failed: ${result.error ?? "Unknown error"}`)
+        }
+    } finally {
+        btn.disabled = false
+        btn.textContent = '↻ Refresh'
     }
-    let tab = document.getElementById("tabs").querySelector(`[data-room_id="${id}"]`)
-    tab?.querySelector("#notification")?.classList.add("hidden")
+})
+
+function switchRoom(id) {
+    desiredRoomId = id
+    if (rooms[id] == undefined) {
+        if (!pendingJoins.has(id)) {
+            const joinPromise = osu.JoinRoom(id).then((result) => {
+                if (result.success && result.data) {
+                    const target = ensureRoomInstance(result.data)
+                    if (desiredRoomId === id) {
+                        showRoom(target)
+                        let tab = document.getElementById("tabs").querySelector(`[data-room_id="${id}"]`)
+                        tab?.querySelector("#notification")?.classList.add("hidden")
+                    }
+                }
+            }).finally(() => {
+                pendingJoins.delete(id)
+            })
+            pendingJoins.set(id, joinPromise)
+        }
+    } else {
+        showRoom(rooms[id])
+        let tab = document.getElementById("tabs").querySelector(`[data-room_id="${id}"]`)
+        tab?.querySelector("#notification")?.classList.add("hidden")
+    }
 }
 
-async function ircStyleUsername(str) { // old mode is #14573534 for user id, and username otherwise
+async function ircStyleUsername(str, targetRoom = room) { // old mode is #14573534 for user id, and username otherwise
     if (str[0] == '#') {
         return parseInt(str.substring(1))
     }
-    return (await room.GetUser(str, true)).id
+    return (await targetRoom.GetUser(str, true)).id
 }
 
 // TODO: double check that these all update the UI (or will call a UI update)
 async function cmdRunner(room_id, cmd, ...args) {
+    const targetRoom = rooms[room_id] ?? room
+    if (!targetRoom) return false
     const needs_resp = ["invite"]
     const map = { 
         "name": () => {return osu.ChangeRoomSettings(room_id, {name: args.join(' ')})},
-        "invite": async () => {return osu.InvitePlayer(room_id, await ircStyleUsername(args[0]))},
+        "invite": async () => {return osu.InvitePlayer(room_id, await ircStyleUsername(args[0], targetRoom))},
         "lock": () => {return osu.SetLockState(room_id, {locked: true})},
         "unlock": () => {return osu.SetLockState(room_id, {locked: false})},
         "size": () => {
-            const size = slotLimitArg(parseInt(args[0]))
+            const size = slotLimitArg(parseInt(args[0]), targetRoom)
             if (size === undefined) return {success: true}
             return osu.ChangeRoomSettings(room_id, {max_participants: size})
         },
         "set": () => {
             let size = args[2] ?? args[1] // scoremode doesn't exist yet bleh
             if (size) {
-                size = slotLimitArg(parseInt(size))
+                size = slotLimitArg(parseInt(size), targetRoom)
                 if (size === undefined) return {success: true}
             }
             return osu.ChangeRoomSettings(room_id, {type: args[0] == 0 ? "head_to_head" : "team_versus", max_participants: size})
         },
         "start": () => {return osu.StartMatch(room_id, {countdown: parseInt(args[0])})},
         "abort": () => {return osu.AbortMatch(room_id)},
-        "team": async () => {return osu.MoveUser(room_id, {user_id: await ircStyleUsername(args[0]), team: args[1]})},
-        "move": async () => {return osu.MoveUser(room_id, {user_id: await ircStyleUsername(args[0]), slot: parseInt(args[1])-1})},
+        "team": async () => {return osu.MoveUser(room_id, {user_id: await ircStyleUsername(args[0], targetRoom), team: args[1]})},
+        "move": async () => {return osu.MoveUser(room_id, {user_id: await ircStyleUsername(args[0], targetRoom), slot: parseInt(args[1])-1})},
         "map": () => {
             const parsedRuleset = parseInt(args[1], 10)
             return osu.EditCurrentPlaylistItem(room_id, {
@@ -145,7 +198,7 @@ async function cmdRunner(room_id, cmd, ...args) {
             })
         },
         "mods": () => {
-            let mods = handleModChange(args, room.mode);
+            let mods = handleModChange(args, targetRoom.mode);
             console.log(mods.data)
             if (mods.success) return osu.EditCurrentPlaylistItem(room_id, mods.data)
             return mods; // otherwise failed
@@ -161,33 +214,32 @@ async function cmdRunner(room_id, cmd, ...args) {
 
         }, // CUSTOM COMMAND
         "timer": () => {
-            room.startTimer(parseInt(args[0]));
+            targetRoom.startTimer(parseInt(args[0]));
         },
         "aborttimer": () => { // TODO for this and the button, dont make it erroneously osu.StopMatchCountdown
             osu.StopMatchCountdown(room_id)
-            room.stopTimer()
+            targetRoom.stopTimer()
         },
-        "kick": async () => {return osu.KickPlayer(room_id, await ircStyleUsername(args[0]))},
-        "ban": async () => {return osu.BanUser(room_id, await ircStyleUsername(args[0]))},
+        "kick": async () => {return osu.KickPlayer(room_id, await ircStyleUsername(args[0], targetRoom))},
+        "ban": async () => {return osu.BanUser(room_id, await ircStyleUsername(args[0], targetRoom))},
         "password": () => {return osu.ChangeRoomSettings(room_id, {password: args[0]})},
-        "addref": async () => {return osu.AddReferee(room_id, await ircStyleUsername(args[0]))}, // technically needs to be tested
-        "removeref": async () => {return osu.RemoveReferee(room_id, await ircStyleUsername(args[0]))},
-        "listrefs": () => {return room.addSystemMsg("Unimplemented")}, // need custom logic
+        "addref": async () => {return osu.AddReferee(room_id, await ircStyleUsername(args[0], targetRoom))}, // technically needs to be tested
+        "removeref": async () => {return osu.RemoveReferee(room_id, await ircStyleUsername(args[0], targetRoom))},
+        "listrefs": () => {return targetRoom.addSystemMsg("Unimplemented")}, // need custom logic
         "close": async () => {
-            const target = room
-            const res = await osu.CloseRoom(target.id)
+            const res = await osu.CloseRoom(targetRoom.id)
             if (res.success) {
-                removeRoomLocal(target)
+                removeRoomLocal(targetRoom)
             }
             return res
         },
         "help": () => {
             // TODO: add explainations for subcommands
-            return room.addSystemMsg(Object.keys(map).join(', '))
+            return targetRoom.addSystemMsg(Object.keys(map).join(', '))
         },
     }
     if (!map[cmd]) {
-        room.addSystemMsg(`Invalid command: ${cmd}`)
+        targetRoom.addSystemMsg(`Invalid command: ${cmd}`)
         return false;
     }
     let suc = await map[cmd]()
@@ -195,7 +247,7 @@ async function cmdRunner(room_id, cmd, ...args) {
         let x = suc.success ? "Succeded" : "Failed"
         let err = suc.error ?? ""
         if (needs_resp.includes(cmd) || !suc.success) {
-            room.addSystemMsg(`Command ${cmd} ${x}. ${err}`)
+            targetRoom.addSystemMsg(`Command ${cmd} ${x}. ${err}`)
         }
     }
 }
@@ -454,11 +506,11 @@ function slotsError(n) {
     if (n < MIN_SLOTS || n > MAX_SLOTS) return `Slot count must be between ${MIN_SLOTS} and ${MAX_SLOTS}.`
     return null
 }
-function slotLimitArg(n) {
+function slotLimitArg(n, targetRoom = room) {
     if (n === 0) return 0
     const err = slotsError(n)
     if (err) {
-        room.addSystemMsg(err)
+        targetRoom?.addSystemMsg(err)
         return undefined
     }
     return n
@@ -467,6 +519,7 @@ function str(id) { return document.getElementById(id).value.trim() }
 
 // Go back to Home Menu
 document.getElementById('home-button').addEventListener('click', async () => {
+    desiredRoomId = null
     if (room != undefined) {
         room.hideUI();
         room = undefined;
@@ -846,13 +899,14 @@ document.getElementById('chat-send-btn').addEventListener('click', async () => {
         input.value = ''
         return;
     }
-    if (room?.chat_channel_id) {
-        const res = await window.api.api.SendMessage(room.chat_channel_id, text)
+    const targetRoom = room
+    if (targetRoom?.chat_channel_id) {
+        const res = await window.api.api.SendMessage(targetRoom.chat_channel_id, text)
         if (res?.success && !res.data?.error) {
-            if (input.value.trim() === text) input.value = ''
+            if (room === targetRoom && input.value.trim() === text) input.value = ''
         } else {
             const err = res?.error ?? res?.data?.error ?? 'Unknown error'
-            room.addSystemMsg(`Failed to send message: ${err}`)
+            targetRoom.addSystemMsg(`Failed to send message: ${err}`)
         }
     } else {
         console.log("not sending msg")

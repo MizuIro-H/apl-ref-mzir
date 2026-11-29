@@ -24,18 +24,44 @@ export async function GetBeatmap(beatmap_id) {
 }
 
 
-export async function logEvent(name, data) {
+const eventHistory = [];
+const MAX_EVENT_HISTORY = 500;
+let activeEventRoomId = null;
+
+function shouldShowEventForRoom(entryRoomId, activeRoomId) {
+    if (activeRoomId == null) return true;
+    return entryRoomId == null || entryRoomId === activeRoomId;
+}
+
+export function setActiveEventRoom(roomId) {
+    activeEventRoomId = roomId ?? null;
+    const log_div = document.getElementById('event-log');
+    if (!log_div) return;
+    const matching = eventHistory.filter(item => shouldShowEventForRoom(item.roomId, activeEventRoomId));
+    if (matching.length === 0) {
+        log_div.innerHTML = '<div class="event-placeholder">No events yet…</div>';
+        return;
+    }
+    const fragment = document.createDocumentFragment();
+    for (const item of matching) {
+        fragment.appendChild(item.entry);
+    }
+    log_div.replaceChildren(fragment);
+}
+
+export async function logEvent(name, data, explicitRoomId = null) {
     let isRes = false;
     const keep_room_id = ["RefereeInvited"]
     const ignore_event = ["ListRooms"]
+    let roomId = explicitRoomId ?? (data && typeof data === 'object' && !(data instanceof Promise) ? data.room_id : null) ?? null;
     if (data instanceof Promise) { // if it's a method we sent
         data = await data
         isRes = true;
+        if (roomId == null && data?.data && typeof data.data === 'object' && data.data.room_id != null) {
+            roomId = data.data.room_id;
+        }
     }
     console.log(name, data)
-    const log_div = document.getElementById('event-log')
-    const placeholder = log_div.querySelector('.event-placeholder')
-    if (placeholder) placeholder.remove()
     const entry = document.createElement('div')
     entry.className = 'event-entry'
     const time = document.createElement('div');
@@ -62,7 +88,18 @@ export async function logEvent(name, data) {
     }
     entry.append(time)
     entry.append(logData)
-    if (!ignore_event.includes(name)) log_div.prepend(entry)
+    if (!ignore_event.includes(name)) {
+        eventHistory.unshift({ roomId, entry });
+        if (eventHistory.length > MAX_EVENT_HISTORY) {
+            eventHistory.pop();
+        }
+        if (shouldShowEventForRoom(roomId, activeEventRoomId)) {
+            const log_div = document.getElementById('event-log');
+            const placeholder = log_div.querySelector('.event-placeholder');
+            if (placeholder) placeholder.remove();
+            log_div.prepend(entry);
+        }
+    }
     const str = JSON.stringify(data)
     log.info(name + ":" + str);
 }
@@ -110,7 +147,8 @@ export const osu = (() => {
     for (const cmd of objs) {
         out[cmd[0]] = (...args) => {
             const res = cmd[1](...args)
-            logEvent(cmd[0], res)
+            const roomId = typeof args[0] === "number" ? args[0] : null
+            logEvent(cmd[0], res, roomId)
             return res
         }
     }

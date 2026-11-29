@@ -94,6 +94,7 @@
       <div id="tabs" class="flex self-stretch"></div>
       <div class="navbar-spacer"></div>
       <div id="navbar-room-controls">
+        <button id="refresh-room-btn" class="text-white bg-black/15 hover:bg-black/25 rounded px-3 py-1 text-sm cursor-pointer border-0 h-8 whitespace-nowrap flex items-center">↻ Refresh</button>
         <button id="settings-trigger" class="text-white bg-black/15 hover:bg-black/25 rounded px-3 py-1 text-sm cursor-pointer border-0 h-8 whitespace-nowrap flex items-center">⚙ Settings</button>
         <button id="close-room-btn" class="text-white bg-red-700 hover:bg-red-800 rounded px-3 py-1 text-sm cursor-pointer border-0 h-8 flex items-center">Close Room</button>
       </div>
@@ -382,7 +383,7 @@
               </div>
               <div class="score-players space-y-1"></div>
           </div>
-          <div class="score-players-solo space-y-1 flex flex-col">
+          <div class="score-players-solo space-y-1 flex flex-col flex-1 w-full">
             <!-- Player rows will be inserted here -->
           </div>
         </div>
