@@ -10,8 +10,10 @@ globalThis.fetch = async (input, ...rest) => {
 };
 
 let handleModChange;
+let formatModForInput;
+let parsePlaylistMods;
 try {
-    ({ handleModChange } = await import("../../src/renderer/modHandler.js"));
+    ({ handleModChange, formatModForInput, parsePlaylistMods } = await import("../../src/renderer/modHandler.js"));
 } finally {
     globalThis.fetch = originalFetch;
 }
@@ -48,5 +50,62 @@ describe("handleModChange", () => {
         const allowed = res.data.allowed_mods.map(m => m.acronym);
         assert.ok(allowed.length > 0);
         assert.ok(!allowed.includes("HD"));
+    });
+
+    it("supports spaced array settings and JSON object settings", () => {
+        const spaced = handleModChange(["DA[4, 5, 8, 9]", "NF"], 0);
+        assert.strictEqual(spaced.success, true);
+        assert.deepStrictEqual(spaced.data.required_mods, [
+            {
+                acronym: "DA",
+                settings: {
+                    circle_size: 4,
+                    drain_rate: 5,
+                    overall_difficulty: 8,
+                    approach_rate: 9
+                }
+            },
+            { acronym: "NF" }
+        ]);
+
+        const sparse = handleModChange(['DT{"adjust_pitch":true}'], 0);
+        assert.strictEqual(sparse.success, true);
+        assert.deepStrictEqual(sparse.data.required_mods, [
+            { acronym: "DT", settings: { adjust_pitch: true } }
+        ]);
+
+        const unknownKey = handleModChange(['DT{"nope":1}'], 0);
+        assert.strictEqual(unknownKey.success, false);
+    });
+
+    it("formats mod settings for input and parses playlist modal fields", () => {
+        assert.strictEqual(
+            formatModForInput({ acronym: "DT", settings: { speed_change: 1.1 } }, 0),
+            "DT[1.1]"
+        );
+        assert.strictEqual(
+            formatModForInput({ acronym: "DT", settings: { adjust_pitch: true } }, 0),
+            'DT{"adjust_pitch":true}'
+        );
+        assert.strictEqual(
+            formatModForInput({
+                acronym: "DA",
+                settings: { circle_size: 4, drain_rate: 5, overall_difficulty: 8, approach_rate: 9 }
+            }, 0),
+            "DA[4,5,8,9]"
+        );
+
+        const parsed = parsePlaylistMods("DT[1.10] HD", "HR DT", 0);
+        assert.strictEqual(parsed.success, true);
+        assert.deepStrictEqual(parsed.data, {
+            required_mods: [
+                { acronym: "DT", settings: { speed_change: 1.1 } },
+                { acronym: "HD" }
+            ],
+            allowed_mods: [{ acronym: "HR" }]
+        });
+
+        const invalid = parsePlaylistMods("DT[abc]", "", 0);
+        assert.strictEqual(invalid.success, false);
     });
 });

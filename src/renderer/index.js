@@ -2,7 +2,7 @@
 
 import { User, Event, EventQueue, Room } from "./models.js"
 import { idFromUsername, osu, logEvent, MODS, confirmUI, log, showSlotsError, isUnlimited, setUnlimited, refreshRoomList, showToast } from "./utils.js"
-import { handleModChange } from "./modHandler.js";
+import { handleModChange, parsePlaylistMods } from "./modHandler.js";
 
 window.console.error = (...args) => {
     log.error(args.join(', '))
@@ -502,6 +502,11 @@ bindUnlimitedToggle('settings-unlimited', 'settings-maximum-participants', 'sett
 // ── Add Playlist Modal ───────────────────────────────────────────────────
 const addPlaylistModal = document.getElementById('add-playlist-modal')
 document.getElementById('add-playlist-btn').addEventListener('click', () => {
+    const resEl = document.getElementById('add-playlist-result')
+    if (resEl) {
+        resEl.textContent = ''
+        resEl.className = 'result-msg text-sm'
+    }
     addPlaylistModal.classList.add('visible')
 })
 document.getElementById('add-playlist-cancel').addEventListener('click', () => {
@@ -509,18 +514,19 @@ document.getElementById('add-playlist-cancel').addEventListener('click', () => {
 })
 document.getElementById('add-playlist-confirm').addEventListener('click', async () => {
     const beatmap_id = parseInt(document.getElementById('popup-beatmap-id').value, 10) || 0
-    const ruleset_id = parseInt(document.getElementById('popup-ruleset-id').value, 10) || 0
-    const required_mod_lst = (document.getElementById('popup-required-mods').value || '').split(' ').filter(m => m)
-    const allowed_mod_lst = (document.getElementById('popup-allowed-mods').value || '').split(' ').filter(m => m)
+    const rawRuleset = String(document.getElementById('popup-ruleset-id').value ?? '').trim()
+    const ruleset_id = rawRuleset === '' ? (room?.mode ?? 0) : parseInt(rawRuleset, 10)
+    const parsedMods = parsePlaylistMods(
+        document.getElementById('popup-required-mods').value,
+        document.getElementById('popup-allowed-mods').value,
+        ruleset_id
+    )
+    if (!parsedMods.success) {
+        setResult('add-playlist-result', parsedMods)
+        return
+    }
+    const { required_mods, allowed_mods } = parsedMods.data
     const freestyle = document.getElementById('popup-freestyle').checked
-    const required_mods = []
-    for (const mod of required_mod_lst) {
-        required_mods.push({acronym: mod})
-    }
-    const allowed_mods = []
-    for (const mod of allowed_mod_lst) {
-        allowed_mods.push({acronym: mod})
-    }
 
     const result = await osu.AddPlaylistItem(room.id, {
         beatmap_id,
@@ -529,7 +535,11 @@ document.getElementById('add-playlist-confirm').addEventListener('click', async 
         allowed_mods,
         freestyle
     })
-  
+    if (!result.success) {
+        setResult('add-playlist-result', result)
+        return
+    }
+
     addPlaylistModal.classList.remove('visible')
     document.getElementById('popup-beatmap-id').value = ''
     document.getElementById('popup-ruleset-id').value = ''
@@ -551,32 +561,24 @@ document.getElementById('edit-playlist-remove').addEventListener('click', async 
     editPlaylistModal.classList.remove('visible')
 })
 
-
-function mergeExistingModSettings(acronyms, existingMods = []) {
-    const existingByAcronym = new Map(
-        existingMods.map(m => [m.acronym.toUpperCase(), m])
-    )
-    return acronyms.map(raw => {
-        const acronym = raw.toUpperCase()
-        const prev = existingByAcronym.get(acronym)
-        if (prev?.settings && Object.keys(prev.settings).length > 0) {
-            return { acronym, settings: { ...prev.settings } }
-        }
-        return { acronym }
-    })
-}
-
 document.getElementById('edit-playlist-confirm').addEventListener('click', async () => {
     const beatmap_id = parseInt(document.getElementById('popup-edit-beatmap-id').value, 10) || 0
-    const ruleset_id = parseInt(document.getElementById('popup-edit-ruleset-id').value, 10) || 0
-    const required_mod_lst = (document.getElementById('popup-edit-required-mods').value || '').split(' ').filter(m => m)
-    const allowed_mod_lst = (document.getElementById('popup-edit-allowed-mods').value || '').split(' ').filter(m => m)
-    const freestyle = document.getElementById('popup-edit-freestyle').checked
     const existingItem = room.playlistItems[room.editing_playlist_item]
-    const required_mods = mergeExistingModSettings(required_mod_lst, existingItem?.required_mods)
-    const allowed_mods = mergeExistingModSettings(allowed_mod_lst, existingItem?.allowed_mods)
+    const rawRuleset = String(document.getElementById('popup-edit-ruleset-id').value ?? '').trim()
+    const ruleset_id = rawRuleset === '' ? (existingItem?.ruleset_id ?? room?.mode ?? 0) : parseInt(rawRuleset, 10)
+    const parsedMods = parsePlaylistMods(
+        document.getElementById('popup-edit-required-mods').value,
+        document.getElementById('popup-edit-allowed-mods').value,
+        ruleset_id
+    )
+    if (!parsedMods.success) {
+        setResult('edit-playlist-result', parsedMods)
+        return
+    }
+    const { required_mods, allowed_mods } = parsedMods.data
+    const freestyle = document.getElementById('popup-edit-freestyle').checked
 
-    await osu.EditPlaylistItem(room.id, {
+    const result = await osu.EditPlaylistItem(room.id, {
         playlist_item_id: room.editing_playlist_item,
         beatmap_id,
         ruleset_id,
@@ -584,14 +586,17 @@ document.getElementById('edit-playlist-confirm').addEventListener('click', async
         allowed_mods,
         freestyle
     })
-  
+    if (!result.success) {
+        setResult('edit-playlist-result', result)
+        return
+    }
+
     editPlaylistModal.classList.remove('visible')
     document.getElementById('popup-edit-beatmap-id').value = ''
     document.getElementById('popup-edit-ruleset-id').value = ''
     document.getElementById('popup-edit-required-mods').value = ''
     document.getElementById('popup-edit-allowed-mods').value = ''
     document.getElementById('popup-edit-freestyle').checked = false
-  
 })
 
 

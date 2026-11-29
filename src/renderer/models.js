@@ -1,4 +1,5 @@
 import { idFromUsername, osu, GetBeatmap, MODS, confirmUI, setUnlimited, refreshRoomList } from './utils.js'
+import { formatModForInput } from './modHandler.js'
 
 function hideRoomActions() {
     document.getElementById('room-actions').classList.add('hidden')
@@ -245,13 +246,13 @@ export class Room {
 
         const req_mods_text = textTemplate.content.cloneNode(true);
         req_mods_text.querySelector(".label").textContent = "Required Mods"
-        let req_mod_readable = required_mods.map(item => item.acronym).join(" ");
+        let req_mod_readable = required_mods.map(item => formatModForInput(item, ruleset_id)).join(" ");
         req_mods_text.querySelector(".value").textContent = req_mod_readable
         clone.querySelector(".playlist-item").appendChild(req_mods_text);
 
         const alw_mods_text = textTemplate.content.cloneNode(true);
         alw_mods_text.querySelector(".label").textContent = "Allowed Mods"
-        let alw_mod_readable = allowed_mods.map(item => item.acronym).join(" ");
+        let alw_mod_readable = allowed_mods.map(item => formatModForInput(item, ruleset_id)).join(" ");
         alw_mods_text.querySelector(".value").textContent = alw_mod_readable
         clone.querySelector(".playlist-item").appendChild(alw_mods_text);
 
@@ -270,10 +271,19 @@ export class Room {
             const item = this.playlistItems[playlist_id]
             const currentBeatmapId = item?.beatmap_id ?? beatmap_id
             const currentRulesetId = item?.ruleset_id ?? ruleset_id
-            const currentRequiredMods = (item?.required_mods ?? required_mods).map(m => m.acronym).join(" ")
-            const currentAllowedMods = (item?.allowed_mods ?? allowed_mods).map(m => m.acronym).join(" ")
+            const currentRequiredMods = (item?.required_mods ?? required_mods)
+                .map(m => formatModForInput(m, currentRulesetId))
+                .join(" ")
+            const currentAllowedMods = (item?.allowed_mods ?? allowed_mods)
+                .map(m => formatModForInput(m, currentRulesetId))
+                .join(" ")
             const currentFreestyle = Boolean(item?.freestyle ?? freestyle)
 
+            const editResult = document.getElementById("edit-playlist-result")
+            if (editResult) {
+                editResult.textContent = ""
+                editResult.className = "result-msg text-sm"
+            }
             document.getElementById("popup-edit-beatmap-id").value = currentBeatmapId
             document.getElementById("popup-edit-ruleset-id").value = currentRulesetId >= 0 ? currentRulesetId : ""
             document.getElementById("popup-edit-required-mods").value = currentRequiredMods

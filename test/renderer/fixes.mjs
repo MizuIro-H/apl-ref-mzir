@@ -31,7 +31,7 @@ class FakeNode {
         this.children = [];
         this.parentNode = null;
         this.listeners = {};
-        this.value = "";
+        this._value = "";
         this.checked = false;
         this.disabled = false;
         this.src = "";
@@ -42,6 +42,8 @@ class FakeNode {
         this.isConnected = true;
     }
     get firstElementChild() { return this.children[0] ?? null; }
+    get value() { return this._value; }
+    set value(v) { this._value = String(v ?? ""); }
     get textContent() { return this._text; }
     set textContent(v) { this._text = String(v ?? ""); }
     get innerHTML() { return this._innerHTML ?? ""; }
@@ -181,8 +183,8 @@ function setupEnvironment() {
         "theme-toggle", "settings-trigger", "settings-dropdown", "settings-name",
         "settings-password", "settings-maximum-participants", "settings-unlimited",
         "settings-slots-error", "add-playlist-modal", "add-playlist-btn",
-        "add-playlist-cancel", "add-playlist-confirm", "edit-playlist-modal",
-        "edit-playlist-cancel", "edit-playlist-remove", "edit-playlist-confirm",
+        "add-playlist-cancel", "add-playlist-confirm", "add-playlist-result", "edit-playlist-modal",
+        "edit-playlist-cancel", "edit-playlist-remove", "edit-playlist-confirm", "edit-playlist-result",
         "invite-player-modal", "invite-player-btn", "invite-player-cancel",
         "invite-player-confirm", "popup-invite-username", "popup-invite-userid",
         "invite-ref-modal", "add-referee", "invite-ref-cancel", "invite-ref-confirm",
@@ -376,7 +378,10 @@ function setupEnvironment() {
         BanUser: async () => ({ success: true, data: {} }),
         AddReferee: async () => ({ success: true, data: {} }),
         RemoveReferee: async () => ({ success: true, data: {} }),
-        AddPlaylistItem: async () => ({ success: true, data: {} }),
+        AddPlaylistItem: async (id, req) => {
+            sentCommands.push(["AddPlaylistItem", id, req]);
+            return { success: true, data: {} };
+        },
         RemovePlaylistItem: async () => ({ success: true, data: {} }),
         Roll: async () => ({ success: true, data: {} }),
         MoveUser: async () => ({ success: true, data: {} }),
@@ -634,10 +639,10 @@ describe("apl-ref regression fixes", async () => {
         assert.strictEqual(settingsCall[2].name, "Edited Room Name");
         assert.strictEqual(settingsCall[2].password, "");
 
-        // Edit playlist item: toggle freestyle only -> DT speed_change: 1.2 must be preserved
+        // Edit playlist item: opens with formatted settings "DT[1.2]", toggling freestyle preserves it
         const editBtn = env.byId.get("playlist-items").querySelector(".edit-playlist-btn");
         await editBtn.click();
-        assert.strictEqual(env.byId.get("popup-edit-required-mods").value, "DT");
+        assert.strictEqual(env.byId.get("popup-edit-required-mods").value, "DT[1.2]");
         env.byId.get("popup-edit-freestyle").checked = true;
         env.sentCommands.length = 0;
         await env.byId.get("edit-playlist-confirm").click();
@@ -646,6 +651,44 @@ describe("apl-ref regression fixes", async () => {
         assert.ok(editCall);
         assert.deepStrictEqual(editCall[2].required_mods, [{ acronym: "DT", settings: { speed_change: 1.2 } }]);
         assert.strictEqual(editCall[2].freestyle, true);
+
+        // Edit playlist item with new custom mod settings DT[1.10] HD
+        await editBtn.click();
+        env.byId.get("popup-edit-required-mods").value = "DT[1.10] HD";
+        env.byId.get("popup-edit-allowed-mods").value = "HR";
+        env.sentCommands.length = 0;
+        await env.byId.get("edit-playlist-confirm").click();
+
+        const editCustomCall = env.sentCommands.find(c => c[0] === "EditPlaylistItem");
+        assert.ok(editCustomCall);
+        assert.deepStrictEqual(editCustomCall[2].required_mods, [
+            { acronym: "DT", settings: { speed_change: 1.1 } },
+            { acronym: "HD" }
+        ]);
+        assert.deepStrictEqual(editCustomCall[2].allowed_mods, [{ acronym: "HR" }]);
+
+        // Invalid mod syntax keeps modal open and shows error without sending request
+        await editBtn.click();
+        env.byId.get("popup-edit-required-mods").value = "DT[abc]";
+        env.sentCommands.length = 0;
+        await env.byId.get("edit-playlist-confirm").click();
+        assert.strictEqual(env.sentCommands.length, 0);
+        assert.ok(env.byId.get("edit-playlist-modal").classList.contains("visible"));
+        assert.ok(env.byId.get("edit-playlist-result").textContent.startsWith("Error:"));
+        await env.byId.get("edit-playlist-cancel").click();
+
+        // Add playlist item parses DT[1.10] instead of sending raw acronym "DT[1.10]"
+        await env.byId.get("add-playlist-btn").click();
+        env.byId.get("popup-beatmap-id").value = "22222";
+        env.byId.get("popup-ruleset-id").value = "0";
+        env.byId.get("popup-required-mods").value = "DT[1.10]";
+        env.byId.get("popup-allowed-mods").value = "HD";
+        env.sentCommands.length = 0;
+        await env.byId.get("add-playlist-confirm").click();
+        const addCall = env.sentCommands.find(c => c[0] === "AddPlaylistItem");
+        assert.ok(addCall);
+        assert.deepStrictEqual(addCall[2].required_mods, [{ acronym: "DT", settings: { speed_change: 1.1 } }]);
+        assert.deepStrictEqual(addCall[2].allowed_mods, [{ acronym: "HD" }]);
     });
 
     it("fixes badge listener stacking, RefereeInvited routing, !mp map default ruleset, !mp close failure, UserKicked, and reconnect rejoin", async () => {
