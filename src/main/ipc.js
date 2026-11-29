@@ -5,6 +5,7 @@ const { CMDS_SET } = require('../referee/commands')
 const { EVENTS } = require('../referee/events')
 const { version } = require('../../package.json')
 const { getLogger } = require("@logtape/logtape")
+const { enrichScoresWithPP } = require('./pp')
 const IS_PROD = process.env.DEV_SERVER == null
 const  OSU_SERVER = IS_PROD ? "osu.ppy.sh" : "dev.ppy.sh"
 
@@ -151,19 +152,24 @@ function setupIpcHandlers(getRefereeClient) {
             headers,
         }).then(response => response.json());
     }))
-    ipcMain.handle('GetScores', createQueryHandler(getRefereeClient, (client, room_id, playlist_id) => {
+    ipcMain.handle('GetScores', createQueryHandler(getRefereeClient, async (client, room_id, playlist_id, fallbackBeatmapId = null, fallbackRulesetId = 0) => {
         const accessToken = client.accessToken;
         const url = new URL(`https://${OSU_SERVER}/api/v2/rooms/${room_id}/playlist/${playlist_id}/scores`);
         const headers = {
             "Content-Type": "application/json",
             "Accept": "application/json",
+            "x-api-version": "20220705",
             Authorization: `Bearer ${accessToken}`,
         }
-        
-        return fetch(url, {
+
+        const data = await fetch(url, {
             method: "GET",
             headers,
         }).then(response => response.json());
+        if (Array.isArray(data?.scores)) {
+            await enrichScoresWithPP(data.scores, fallbackBeatmapId, fallbackRulesetId, OSU_SERVER)
+        }
+        return data;
     }))
 
     ipcMain.handle('CloseWS', createQueryHandler(getRefereeClient, (client) => {

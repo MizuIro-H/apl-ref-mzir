@@ -37,6 +37,7 @@
     "@microsoft/signalr": "^10.0.0",
     "@tailwindcss/cli": "^4.2.1",
     "electron-squirrel-startup": "^1.0.1",
+    "rosu-pp-js": "^4.0.1",
     "ws": "^8.19.0"
   }
 }

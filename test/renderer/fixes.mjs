@@ -194,7 +194,7 @@ function setupEnvironment() {
         "make-room-max-participants", "make-room-unlimited", "make-room-slots-error",
         "join-room-btn", "join-room-id", "change-settings-btn", "timer-120",
         "timer-90", "timer-60", "start-10", "start-5", "start-0",
-        "stop-countdown-btn", "abort-match-btn", "close-room-btn", "chat-send-btn",
+        "stop-countdown-btn", "abort-match-btn", "close-room-btn", "refresh-room-btn", "chat-send-btn",
         "chat-input", "ping-btn", "home-button", "refresh-room-list", "room-setup",
         "room-actions", "room-badge", "navbar-room-controls", "room-name",
         "cur-match-type", "cur-match-status", "player-list", "playlist-items",
@@ -291,6 +291,7 @@ function setupEnvironment() {
         const div = makeEl("div", "", ["score-row"]);
         div.appendChild(makeEl("span", "", ["score-player-name"]));
         div.appendChild(makeEl("span", "", ["score-player-score"]));
+        div.appendChild(makeEl("span", "", ["score-player-pp"]));
         frag.appendChild(div);
     }));
 
@@ -596,8 +597,8 @@ describe("apl-ref regression fixes", async () => {
             success: true,
             data: {
                 scores: [
-                    { user_id: 10, total_score: 700000, user: { username: "PlayerRed" } },
-                    { user_id: 20, total_score: 500000, user: { username: "PlayerBlue" } }
+                    { user_id: 10, total_score: 700000, pp: 345.67, user: { username: "PlayerRed" } },
+                    { user_id: 20, total_score: 500000, pp: null, user: { username: "PlayerBlue" } }
                 ]
             }
         };
@@ -610,11 +611,14 @@ describe("apl-ref regression fixes", async () => {
         const teamBoxes = env.root.querySelectorAll(".score");
         assert.strictEqual(teamBoxes[0].querySelector(".score-team-total").textContent, "");
 
-        // Switching to room 101 restores its team scores including departed PlayerRed
+        // Switching to room 101 restores its team scores and PP including departed PlayerRed
         window.switchRoom(101);
         await env.flush();
         assert.strictEqual(teamBoxes[0].querySelector(".score-team-total").textContent, (700000).toLocaleString());
         assert.strictEqual(teamBoxes[1].querySelector(".score-team-total").textContent, (500000).toLocaleString());
+        assert.strictEqual(teamBoxes[0].querySelector(".score-player-score").textContent, (700000).toLocaleString());
+        assert.strictEqual(teamBoxes[0].querySelector(".score-player-pp").textContent, "345.7 pp");
+        assert.strictEqual(teamBoxes[1].querySelector(".score-player-pp").textContent, "-");
     });
 
     it("preserves open settings edits, allows clearing password, and keeps mod settings on playlist edit", async () => {
@@ -802,5 +806,100 @@ describe("apl-ref regression fixes", async () => {
         await env.flush();
         assert.strictEqual(window.rooms()[102].last_scores.red_total, 900000);
         window.api.api.GetScores = origGetScores;
+    });
+
+    it("isolates event log and verbose mods per room, guards rapid switchRoom, and supports Force Refresh", async () => {
+        env.apiState.joinResponses[103] = {
+            success: true,
+            data: makeRoomResponse(103, {
+                players: [
+                    { user_id: 10, team: "red", mods: [{ acronym: "DT", settings: { speed_change: 1.25 } }], status: "idle", style: null }
+                ],
+                playlist: [
+                    {
+                        id: 603,
+                        order: 0,
+                        beatmap_id: 55555,
+                        ruleset_id: 0,
+                        was_played: true,
+                        freestyle: false,
+                        required_mods: [],
+                        allowed_mods: []
+                    }
+                ]
+            })
+        };
+        env.apiState.scoresResponses["103:603"] = {
+            success: true,
+            data: {
+                scores: [
+                    { user_id: 10, total_score: 888888, pp: 410.2, user: { username: "PlayerRed" } }
+                ]
+            }
+        };
+
+        // Switch to 103 (has verbose player mod DT 1.25x) then back to 102 (no verbose player mods)
+        window.switchRoom(103);
+        await env.flush();
+        assert.strictEqual(env.byId.get("mods-verbose-container").children.length, 1);
+
+        // Emit room-scoped events in 103 and 102
+        env.emitEvent("MatchAborted", { room_id: 103 });
+        env.emitEvent("MatchStarted", { room_id: 102 });
+        await env.flush();
+        const log103Text = env.byId.get("event-log").children.map(c => c.children[0].textContent).join("|");
+        assert.ok(log103Text.includes("MatchAborted"));
+        assert.ok(!log103Text.includes("MatchStarted"));
+
+        window.switchRoom(102);
+        await env.flush();
+        // Verbose mods from 103 must be cleared in 102
+        assert.strictEqual(env.byId.get("mods-verbose-container").children.length, 0);
+        const log102Text = env.byId.get("event-log").children.map(c => c.children[0].textContent).join("|");
+        assert.ok(log102Text.includes("MatchStarted"));
+        assert.ok(!log102Text.includes("MatchAborted"));
+
+        // Rapid switch to unjoined room 104 then back to 102: late JoinRoom(104) must not steal focus
+        let resolve104;
+        const origJoin = window.osu.JoinRoom;
+        window.osu.JoinRoom = (id) => {
+            if (id === 104) return new Promise(r => { resolve104 = r; });
+            return origJoin(id);
+        };
+        window.switchRoom(104);
+        window.switchRoom(102);
+        resolve104({ success: true, data: makeRoomResponse(104) });
+        await env.flush();
+        assert.strictEqual(window.room().id, 102);
+        assert.ok(window.rooms()[104]);
+        assert.strictEqual(window.rooms()[104].active, false);
+        window.osu.JoinRoom = origJoin;
+
+        // Force Refresh on 103 syncs room name and pulls scores + PP for latest played playlist item (603)
+        window.switchRoom(103);
+        await env.flush();
+        env.apiState.joinResponses[103] = {
+            success: true,
+            data: makeRoomResponse(103, {
+                name: "Room 103 Force Refreshed",
+                playlist: [
+                    {
+                        id: 603,
+                        order: 0,
+                        beatmap_id: 55555,
+                        ruleset_id: 0,
+                        was_played: true,
+                        freestyle: false,
+                        required_mods: [],
+                        allowed_mods: []
+                    }
+                ]
+            })
+        };
+        await env.byId.get("refresh-room-btn").click();
+        await env.flush();
+        assert.strictEqual(window.rooms()[103].name, "Room 103 Force Refreshed");
+        assert.strictEqual(window.rooms()[103].last_scores.red_total, 888888);
+        assert.strictEqual(env.root.querySelectorAll(".score")[0].querySelector(".score-player-pp").textContent, "410.2 pp");
     });
 });

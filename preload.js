@@ -31,7 +31,7 @@ ipcRenderer.invoke('get-api-data').then(API_DATA => {
             SendMessage: (channel_id, message) => ipcRenderer.invoke('SendMessage', channel_id, message),
             GetChannelMessages: (channel_id) => ipcRenderer.invoke('GetChannelMessages', channel_id),
             GetBeatmap: (beatmap_id) => ipcRenderer.invoke('GetBeatmap', beatmap_id),
-            GetScores: (room_id, playlist_id) => ipcRenderer.invoke('GetScores', room_id, playlist_id),
+            GetScores: (room_id, playlist_id, beatmap_id, ruleset_id) => ipcRenderer.invoke('GetScores', room_id, playlist_id, beatmap_id, ruleset_id),
             Log: (type, text) => ipcRenderer.invoke('Log', type, text),
             SaveDialog: (title, filename, data) => ipcRenderer.invoke('SaveDialog', title, filename, data),
         },

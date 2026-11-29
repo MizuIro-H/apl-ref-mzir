@@ -479,7 +479,10 @@
     <template id="player-score">
       <div class="flex justify-between text-sm items-center gap-2">
         <span class="score-player-name truncate"></span>
-        <span class="score-player-score font-mono"></span>
+        <span class="flex items-center gap-3 shrink-0 font-mono">
+          <span class="score-player-score"></span>
+          <span class="score-player-pp text-xs text-pink-600 dark:text-pink-400 min-w-16 text-right"></span>
+        </span>
       </div>
     </template>
     <script type="module" src="index.js"></script>

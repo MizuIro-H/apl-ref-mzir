@@ -366,24 +366,32 @@ function debugMode() { // this is kinda useless now but wtvs
 }
 
 // Scores
-function addSoloScore(username, score) {
+function formatPP(pp) {
+    return typeof pp === 'number' && Number.isFinite(pp) ? `${pp.toFixed(1)} pp` : '-'
+}
+
+function addSoloScore(username, score, pp = null) {
     const template = document.getElementById("player-score")
     const clone = template.content.cloneNode(true);
     
     clone.querySelector('.score-player-name').textContent = username
-    clone.querySelector('.score-player-score').textContent = score
+    clone.querySelector('.score-player-score').textContent = Number(score).toLocaleString()
+    const ppEl = clone.querySelector('.score-player-pp')
+    if (ppEl) ppEl.textContent = formatPP(pp)
     
     document.querySelector(".score-players-solo").appendChild(clone)
 }
 
-function addTeamSoloScore(username, score, team) {
+function addTeamSoloScore(username, score, team, pp = null) {
     const x = team == "red" ? 0 : 1
     const team_div = document.querySelectorAll(".score")[x].querySelector('.score-players')
     const template = document.getElementById("player-score")
     const clone = template.content.cloneNode(true);
     
     clone.querySelector('.score-player-name').textContent = username
-    clone.querySelector('.score-player-score').textContent = score
+    clone.querySelector('.score-player-score').textContent = Number(score).toLocaleString()
+    const ppEl = clone.querySelector('.score-player-pp')
+    if (ppEl) ppEl.textContent = formatPP(pp)
     team_div.appendChild(clone)
 }
 
@@ -420,17 +428,17 @@ function renderRoomScores(targetRoom) {
     scoreMode(saved.head_to_head)
     if (saved.head_to_head) {
         for (const entry of saved.solo) {
-            addSoloScore(entry.username, entry.score)
+            addSoloScore(entry.username, entry.score, entry.pp)
         }
     } else {
         for (const entry of saved.red) {
-            addTeamSoloScore(entry.username, entry.score, 'red')
+            addTeamSoloScore(entry.username, entry.score, 'red', entry.pp)
         }
         for (const entry of saved.blue) {
-            addTeamSoloScore(entry.username, entry.score, 'blue')
+            addTeamSoloScore(entry.username, entry.score, 'blue', entry.pp)
         }
         for (const entry of saved.unknown) {
-            addSoloScore(`${entry.username} (unknown team)`, entry.score)
+            addSoloScore(`${entry.username} (unknown team)`, entry.score, entry.pp)
         }
         const teams = document.querySelectorAll(".score")
         teams[0].querySelector('.score-team-total').textContent = saved.red_total.toLocaleString()
@@ -438,26 +446,41 @@ function renderRoomScores(targetRoom) {
     }
 }
 
-async function addScore(room_id, playlist_id) {
+async function addScore(room_id, playlist_id, { allowRetry = true } = {}) {
     const targetRoom = rooms[room_id]
     if (!targetRoom) return
+    targetRoom.last_completed_playlist_id = playlist_id
     const gen = ++targetRoom.score_generation
     const head_to_head = targetRoom.type == "head_to_head"
     const teamSnapshot = { ...targetRoom.known_teams }
+    const expectedPlayers = Object.values(targetRoom.players).filter(
+        p => p.status === 'playing' || p.status === 'finished_play'
+    ).length
     for (const player of Object.values(targetRoom.players)) {
         teamSnapshot[player.id] = player.team
     }
+    const playlistItem = targetRoom.played_playlist_items?.[playlist_id] ?? targetRoom.playlistItems?.[playlist_id]
+    const fallbackBeatmapId = playlistItem?.beatmap_id ?? null
+    const fallbackRulesetId = playlistItem?.ruleset_id ?? targetRoom.mode ?? 0
 
-    const res = await window.api.api.GetScores(room_id, playlist_id)
+    const res = await window.api.api.GetScores(room_id, playlist_id, fallbackBeatmapId, fallbackRulesetId)
     if (gen !== targetRoom.score_generation) return
     const scores = res?.data
     log.info(`Got scores from room ${room_id} and playlist ${playlist_id}`)
     console.log(scores)
     if (!res?.success || !scores || scores.error != null || !Array.isArray(scores.scores)) {
-        logEvent('GetScores', scores ?? res?.error ?? 'Failed to fetch scores')
+        logEvent('GetScores', scores ?? res?.error ?? 'Failed to fetch scores', room_id)
+        if (allowRetry) {
+            setTimeout(() => {
+                if (rooms[room_id] === targetRoom && targetRoom.score_generation === gen) {
+                    addScore(room_id, playlist_id, { allowRetry: false })
+                }
+            }, 2000)
+        }
         return;
     }
 
+    const sortedScores = [...scores.scores].sort((a, b) => (b.total_score ?? 0) - (a.total_score ?? 0))
     const solo = []
     const red = []
     const blue = []
@@ -465,20 +488,21 @@ async function addScore(room_id, playlist_id) {
     let red_total = 0
     let blue_total = 0
 
-    for (const score of scores.scores) {
+    for (const score of sortedScores) {
         const username = score.user?.username ?? String(score.user_id)
+        const pp = typeof score.pp === 'number' && Number.isFinite(score.pp) ? score.pp : null
         if (head_to_head) {
-            solo.push({ username, score: score.total_score })
+            solo.push({ username, score: score.total_score, pp })
         } else {
             const team = teamSnapshot[score.user_id]
             if (team == 'red') {
                 red_total += score.total_score
-                red.push({ username, score: score.total_score })
+                red.push({ username, score: score.total_score, pp })
             } else if (team == 'blue') {
                 blue_total += score.total_score
-                blue.push({ username, score: score.total_score })
+                blue.push({ username, score: score.total_score, pp })
             } else {
-                unknown.push({ username, score: score.total_score })
+                unknown.push({ username, score: score.total_score, pp })
             }
         }
     }
@@ -494,6 +518,14 @@ async function addScore(room_id, playlist_id) {
     }
     if (targetRoom.active) {
         renderRoomScores(targetRoom)
+    }
+
+    if (allowRetry && (sortedScores.length === 0 || (expectedPlayers > 0 && sortedScores.length < expectedPlayers))) {
+        setTimeout(() => {
+            if (rooms[room_id] === targetRoom && targetRoom.score_generation === gen) {
+                addScore(room_id, playlist_id, { allowRetry: false })
+            }
+        }, 2000)
     }
 }
 
