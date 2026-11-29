@@ -1,34 +1,60 @@
 ![Demo usage](./assets/APLREFDemo.png)
 
-# apl's lazer ref client
+# apl-ref-mzir
 
+Personal enhanced fork of [applearon/apl-ref](https://github.com/applearon/apl-ref) — an osu!lazer referee client.
+
+> Development takes place on the `mzir-fixes` branch while `main` stays aligned with upstream. The Electron package name remains `apl_ref` so existing local OAuth credentials (`config.json` / `token.json`) continue to work without re-setup.
 
 ## Download
-[Releases](https://github.com/applearon/apl-ref/releases/latest)
+
+- [Latest Release](https://github.com/MizuIro-H/apl-ref-mzir/releases/latest) (Windows & Linux)
+
+## Highlights (Fork Additions & Fixes)
+
+- **Multi-Window Tabs & Unread Alerts**: Pop room tabs out into standalone windows via button or drag, dock them back with `↙ Dock` (or by closing the detached window), with tiered unread indicators and a global mute toggle.
+- **Scores & Local Lazer PP**: Calculates per-play Lazer PP locally via `rosu-pp-js` (including unranked maps, custom speed rates, and Difficulty Adjust), displays red/blue team total PP, mirrors team columns cleanly across the center axis, and formats PP to up to 3 decimals / 5 significant digits.
+- **Room Overview & Countdowns**: Shows room summary pills (ready count excludes spectators and referees), slot numbers with semantic status badges, and live remaining time for both local timers and server match/shutdown countdowns.
+- **Referee & Mod Tools**: Referee list modal with removal & `!mp listrefs`, editable quick Mod Presets (defaults to `NM`, `HD`, `HR`, `DT`, `FM` with one-click reset), custom mod settings parsing in playlist modals, and a cleaner Mod Settings panel.
+- **Chat Improvements**: Team/referee sender coloring, toolbar toggles (`AutoScroll`, `Time`, `Local`/`UTC`, `Save Log`), optimistic send clearing to prevent duplicate sends on slow networks, and osu!-style `↑` / `↓` sent-message history navigation with draft restoration.
+- **Reliability & Layout**: Viewport-adaptive chat and responsive three-column layout, room-scoped event logs with sticky header and Expand/Collapse, Force Refresh reconnect sync, and non-intrusive startup update checks against this fork's GitHub Releases.
 
 ## Setup
-See [SETUP.md](SETUP.md)
+
+See [SETUP.md](SETUP.md).
 
 ## Running
 
-```
+```bash
 npm i
 npm run gensources
 npm run css
 npm start
 ```
 
-## Compile
-```
-npm run gensources # importantly downloads mods.json
-npm run make -- --platform=win32
-```
-You can change or omit `-- --platform=win32` depending on what platform you build for. By default, it will build as a bundled zip.
-p
-For editing, run this to keep the tailwind css up to date:
-```
-npx @tailwindcss/cli -i ./src/renderer/css/tailwind-input.css -o ./src/renderer/css/tailwind.css  --watch
+## Testing & Linting
+
+```bash
+node --test test/main/pp.mjs test/main/updater.mjs test/renderer/mods.mjs test/renderer/fixes.mjs
+npx eslint src/ test/
 ```
 
-# License
-apl!ref is licensed under the MIT license (see the LICENSE file). Some SFX are taken from [osu itself](https://github.com/ppy/osu-resources), which are licensed under a Creative Commons License.
+## Compile
+
+```bash
+npm run gensources # downloads mods.json
+npm run css
+npm run make -- --platform=win32
+```
+
+You can change or omit `-- --platform=win32` depending on your target platform. By default, Electron Forge packages a bundled zip archive.
+
+For live CSS editing during development:
+
+```bash
+npx @tailwindcss/cli -i ./src/renderer/css/tailwind-input.css -o ./src/renderer/css/tailwind.css --watch
+```
+
+## License
+
+Based on [applearon/apl-ref](https://github.com/applearon/apl-ref), licensed under the MIT license (see the [LICENSE](LICENSE) file). Some SFX are taken from [osu-resources](https://github.com/ppy/osu-resources), licensed under a Creative Commons license.
