@@ -36,6 +36,42 @@ ipcRenderer.invoke('get-api-data').then(API_DATA => {
             Log: (type, text) => ipcRenderer.invoke('Log', type, text),
             SaveDialog: (title, filename, data) => ipcRenderer.invoke('SaveDialog', title, filename, data),
         },
+        windows: {
+            DetachRoom: (roomId, snapshot, bounds) => ipcRenderer.invoke('DetachRoom', roomId, snapshot, bounds),
+            ConsumeDetachedSnapshot: (roomId) => ipcRenderer.invoke('ConsumeDetachedSnapshot', roomId),
+            DockRoom: (roomId, snapshot) => ipcRenderer.invoke('DockRoom', roomId, snapshot),
+            FocusDetachedRoom: (roomId) => ipcRenderer.invoke('FocusDetachedRoom', roomId),
+            CloseDetachedWindow: (roomId) => ipcRenderer.invoke('CloseDetachedWindow', roomId),
+            GetDetachedRooms: () => ipcRenderer.invoke('GetDetachedRooms'),
+            ReportMainRooms: (roomIds) => ipcRenderer.invoke('ReportMainRooms', roomIds),
+            ReportRoomUnread: (roomId, level) => ipcRenderer.invoke('ReportRoomUnread', roomId, level),
+            ForceRefreshAllRooms: (roomId) => ipcRenderer.invoke('ForceRefreshAllRooms', roomId),
+            onDetachedRoomsChanged: (callback) => {
+                ipcRenderer.on('detached-rooms-changed', (event, roomIds) => callback(roomIds))
+            },
+            onRoomUnreadChanged: (callback) => {
+                ipcRenderer.on('room-unread-changed', (event, payload) => callback(payload))
+            },
+            onRoomReattached: (callback) => {
+                ipcRenderer.on('room-reattached', (event, payload) => callback(payload))
+            },
+            onRequestDockRoom: (callback) => {
+                ipcRenderer.on('request-dock-room', (event, payload) => callback(payload))
+            },
+            onRoomSynced: (callback) => {
+                ipcRenderer.on('room-synced', (event, payload) => callback(payload))
+            },
+            onRefreshRoomList: (callback) => {
+                ipcRenderer.on('refresh-room-list', () => callback())
+            },
+        },
+        updater: {
+            GetUpdateInfo: () => ipcRenderer.invoke('GetUpdateInfo'),
+            OpenReleasePage: (url) => ipcRenderer.invoke('OpenReleasePage', url),
+            onUpdateAvailable: (callback) => {
+                ipcRenderer.on('update-available', (event, info) => callback(info))
+            },
+        },
         dev: { // dev stuff
             CloseWS: () => ipcRenderer.invoke('CloseWS')
         },

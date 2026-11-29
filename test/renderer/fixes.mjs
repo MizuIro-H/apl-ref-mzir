@@ -41,6 +41,12 @@ class FakeNode {
         this.measuredHeight = 0;
         this.isConnected = true;
     }
+    get className() { return [...(this._classes ?? [])].join(" "); }
+    set className(v) {
+        const list = String(v ?? "").trim().split(/\s+/).filter(Boolean);
+        this.classList = createClassList(list);
+        this._classes = list;
+    }
     get firstElementChild() { return this.children[0] ?? null; }
     get value() { return this._value; }
     set value(v) { this._value = String(v ?? ""); }
@@ -68,9 +74,18 @@ class FakeNode {
         this.listeners[type] ??= [];
         this.listeners[type].push(fn);
     }
-    async click() {
+    async click(extra = {}) {
+        const evt = { target: this, stopPropagation() {}, ...extra };
+        if (typeof this.onclick === "function") {
+            await this.onclick(evt);
+        }
         for (const fn of this.listeners.click ?? []) {
-            await fn({ target: this, stopPropagation() {} });
+            await fn(evt);
+        }
+    }
+    async dispatch(type, eventObj = {}) {
+        for (const fn of this.listeners[type] ?? []) {
+            await fn({ target: this, stopPropagation() {}, ...eventObj });
         }
     }
     appendChild(child) {
@@ -203,7 +218,16 @@ function setupEnvironment() {
         "popup-allowed-mods", "popup-freestyle", "popup-edit-beatmap-id",
         "popup-edit-ruleset-id", "popup-edit-required-mods",
         "popup-edit-allowed-mods", "popup-edit-freestyle", "confirm-modal",
-        "confirm-title", "confirm-body", "confirm-ok", "confirm-cancel"
+        "confirm-title", "confirm-body", "confirm-ok", "confirm-cancel",
+        "sound-toggle", "dock-room-btn", "referee-list", "invite-ref-result",
+        "overview-players", "overview-type", "overview-queue", "overview-lock",
+        "overview-password", "overview-timer", "overview-start-countdown",
+        "chat-autoscroll-btn", "chat-timestamps-btn", "chat-utc-btn", "chat-savelog-btn",
+        "mod-presets-bar", "add-modal-presets", "edit-modal-presets",
+        "toggle-custom-preset-btn", "custom-preset-form", "custom-preset-name",
+        "custom-preset-required", "custom-preset-allowed", "custom-preset-freestyle",
+        "custom-preset-save", "custom-preset-cancel",
+        "update-banner", "update-banner-text", "update-banner-download", "update-banner-dismiss"
     ];
     for (const id of ids) reg(makeEl("div", id));
 
@@ -235,18 +259,25 @@ function setupEnvironment() {
         const div = makeEl("div", "", ["tab-item"]);
         div.appendChild(makeEl("span", "notification", ["hidden"]));
         div.appendChild(makeEl("span", "", ["tab-label"]));
+        div.appendChild(makeEl("button", "", ["tab-detach-btn"]));
         frag.appendChild(div);
     }));
     reg(makeTemplate("player-item", (frag) => {
         const div = makeEl("div", "", ["player-item"]);
         div.appendChild(makeEl("span", "", ["player-team"]));
+        div.appendChild(makeEl("span", "", ["player-slot"]));
         div.appendChild(makeEl("span", "", ["player-name"]));
         div.appendChild(makeEl("span", "", ["player-status"]));
         div.appendChild(makeEl("button", "", ["kick-btn"]));
         div.appendChild(makeEl("div", "player-mods", ["player-mods"]));
         frag.appendChild(div);
     }));
-    reg(makeTemplate("empty-slot", (frag) => frag.appendChild(makeEl("div", "", ["player-item"]))));
+    reg(makeTemplate("empty-slot", (frag) => {
+        const div = makeEl("div", "", ["player-item"]);
+        div.appendChild(makeEl("span", "", ["player-team"]));
+        div.appendChild(makeEl("span", "", ["player-slot"]));
+        frag.appendChild(div);
+    }));
     reg(makeTemplate("playlist-item", (frag) => {
         const wrap = makeEl("div", "playlist-current", ["playlist-current"]);
         const item = makeEl("div", "", ["playlist-item"]);
@@ -314,9 +345,20 @@ function setupEnvironment() {
     const clipboardWrites = [];
     const sentCommands = [];
     const sentMessages = [];
+    const saveDialogCalls = [];
+    const windowCalls = [];
+    const openedReleaseUrls = [];
+    const audioPlays = [];
     const eventHandlers = {};
     let chatHandler = null;
     let connectionUpdateHandler = null;
+    let detachedRoomsChangedHandler = null;
+    let roomUnreadChangedHandler = null;
+    let roomReattachedHandler = null;
+    let roomSyncedHandler = null;
+    let updateAvailableHandler = null;
+    const windowListeners = {};
+    const storage = new Map();
 
     const apiState = {
         connected: true,
@@ -377,8 +419,14 @@ function setupEnvironment() {
         InvitePlayer: async () => ({ success: true, data: {} }),
         KickPlayer: async () => ({ success: true, data: {} }),
         BanUser: async () => ({ success: true, data: {} }),
-        AddReferee: async () => ({ success: true, data: {} }),
-        RemoveReferee: async () => ({ success: true, data: {} }),
+        AddReferee: async (roomId, uid) => {
+            sentCommands.push(["AddReferee", roomId, uid]);
+            return { success: true, data: {} };
+        },
+        RemoveReferee: async (roomId, uid) => {
+            sentCommands.push(["RemoveReferee", roomId, uid]);
+            return { success: true, data: {} };
+        },
         AddPlaylistItem: async (id, req) => {
             sentCommands.push(["AddPlaylistItem", id, req]);
             return { success: true, data: {} };
@@ -394,7 +442,17 @@ function setupEnvironment() {
 
     const windowStub = {
         version: "0.8.0-test",
+        innerWidth: 1600,
+        innerHeight: 900,
         console: { error: () => {} },
+        addEventListener: (type, fn) => {
+            windowListeners[type] ??= [];
+            windowListeners[type].push(fn);
+        },
+        removeEventListener: (type, fn) => {
+            if (!windowListeners[type]) return;
+            windowListeners[type] = windowListeners[type].filter(f => f !== fn);
+        },
         api: {
             send: sendApi,
             on: onApi,
@@ -419,14 +477,48 @@ function setupEnvironment() {
                     return apiState.scoresResponses[`${roomId}:${playlistId}`] ?? { success: true, data: { scores: [] } };
                 },
                 Log: async () => ({ success: true }),
-                SaveDialog: async () => ({ success: true })
+                SaveDialog: async (title, filename, data) => {
+                    saveDialogCalls.push({ title, filename, data });
+                    return { success: true, data: { saved: true } };
+                }
+            },
+            windows: {
+                DetachRoom: async (roomId, snapshot, bounds) => {
+                    windowCalls.push(["DetachRoom", roomId, snapshot, bounds]);
+                    return { success: true, data: { detached: true, roomId } };
+                },
+                FocusDetachedRoom: async (roomId) => {
+                    windowCalls.push(["FocusDetachedRoom", roomId]);
+                    return { success: true, data: { focused: true } };
+                },
+                GetDetachedRooms: async () => ({ success: true, data: [] }),
+                ReportMainRooms: async (ids) => {
+                    windowCalls.push(["ReportMainRooms", ids]);
+                    return { success: true };
+                },
+                onDetachedRoomsChanged: (cb) => { detachedRoomsChangedHandler = cb; },
+                onRoomUnreadChanged: (cb) => { roomUnreadChangedHandler = cb; },
+                onRoomReattached: (cb) => { roomReattachedHandler = cb; },
+                onRoomSynced: (cb) => { roomSyncedHandler = cb; },
+                onRefreshRoomList: () => {}
+            },
+            updater: {
+                GetUpdateInfo: async () => ({ success: true, data: null }),
+                OpenReleasePage: async (url) => {
+                    openedReleaseUrls.push(url);
+                    return { success: true };
+                },
+                onUpdateAvailable: (cb) => { updateAvailableHandler = cb; }
             }
         }
     };
 
     globalThis.window = windowStub;
     globalThis.document = documentStub;
-    globalThis.localStorage = { getItem: () => null, setItem: () => {} };
+    globalThis.localStorage = {
+        getItem: (k) => (storage.has(k) ? storage.get(k) : null),
+        setItem: (k, v) => { storage.set(k, String(v)); }
+    };
     const realSetInterval = globalThis.setInterval;
     globalThis.setInterval = (...args) => {
         const handle = realSetInterval(...args);
@@ -443,7 +535,10 @@ function setupEnvironment() {
         value: { clipboard: { writeText: (t) => clipboardWrites.push(t) } },
         configurable: true
     });
-    globalThis.Audio = class { play() {} };
+    globalThis.Audio = class {
+        constructor(src) { this.src = src; this.volume = 1; }
+        play() { audioPlays.push(this.src); }
+    };
     globalThis.fetch = async (input) => {
         const contents = await readFile(`src/renderer/${input}`, "utf8");
         return { json: async () => JSON.parse(contents) };
@@ -460,10 +555,25 @@ function setupEnvironment() {
         apiState,
         sentCommands,
         sentMessages,
+        saveDialogCalls,
+        windowCalls,
+        openedReleaseUrls,
+        audioPlays,
         clipboardWrites,
         emitEvent,
         emitChat: async (payload) => chatHandler(JSON.stringify(payload)),
         emitConnectionUpdate: (payload) => connectionUpdateHandler(payload),
+        emitDetachedRoomsChanged: (ids) => detachedRoomsChangedHandler?.(ids),
+        emitRoomUnreadChanged: (payload) => roomUnreadChangedHandler?.(payload),
+        emitRoomReattached: async (payload) => roomReattachedHandler?.(payload),
+        emitRoomSynced: async (payload) => roomSyncedHandler?.(payload),
+        emitUpdateAvailable: (info) => updateAvailableHandler?.(info),
+        dispatchWindowEvent: async (type, evt = {}) => {
+            for (const fn of [...(windowListeners[type] ?? [])]) {
+                await fn(evt);
+            }
+        },
+        storage,
         flush: () => new Promise(r => realSetTimeout(r, 25))
     };
 }
@@ -942,5 +1052,387 @@ describe("apl-ref regression fixes", async () => {
         assert.strictEqual(expandBtn.getAttribute("aria-expanded"), "false");
         assert.ok(rightbar.classList.contains("grid-rows-[5fr_5fr_2fr]"));
         assert.ok(!rightbar.classList.contains("grid-rows-[1fr_1fr_4fr]"));
+    });
+
+    it("renders timer & server countdown remaining time, room overview, slot numbers, and status badges", async () => {
+        env.apiState.roomsList = [102, 103, 201];
+        env.apiState.joinResponses[201] = {
+            success: true,
+            data: makeRoomResponse(201, {
+                name: "Overview Test",
+                password: "pw",
+                max_participants: 4,
+                queue_mode: "all_players_round_robin",
+                state: { type: "team_versus", locked: true, slots: [10, null, 20, null] },
+                referees: [{ user_id: 1 }, { user_id: 2 }],
+                players: [
+                    { user_id: 10, team: "red", mods: [], status: "ready", style: null },
+                    { user_id: 20, team: "blue", mods: [], status: "spectating", style: null }
+                ]
+            })
+        };
+        env.apiState.users[2] = { id: 2, username: "CoRef", avatar_url: "r2.png" };
+
+        window.switchRoom(201);
+        await env.flush();
+
+        // Room overview pills
+        assert.strictEqual(env.byId.get("overview-players").textContent, "Players 2/4 (1 ready)");
+        assert.strictEqual(env.byId.get("overview-type").textContent, "Team Versus");
+        assert.strictEqual(env.byId.get("overview-queue").textContent, "Round Robin");
+        assert.strictEqual(env.byId.get("overview-lock").textContent, "Locked");
+        assert.ok(!env.byId.get("overview-password").classList.contains("hidden"));
+        assert.strictEqual(env.byId.get("add-referee").textContent, "Referees (2)");
+
+        // Slot numbers (including empty slots) & status color classes
+        const playerItems = env.byId.get("player-list").children;
+        assert.strictEqual(playerItems.length, 4);
+        assert.strictEqual(playerItems[0].querySelector(".player-slot").textContent, "#1");
+        assert.strictEqual(playerItems[1].querySelector(".player-slot").textContent, "#2");
+        assert.strictEqual(playerItems[2].querySelector(".player-slot").textContent, "#3");
+        assert.strictEqual(playerItems[3].querySelector(".player-slot").textContent, "#4");
+        assert.ok(playerItems[0].querySelector(".player-status").classList.contains("status-badge-ready"));
+        assert.ok(playerItems[2].querySelector(".player-status").classList.contains("status-badge-spectating"));
+
+        // Local timer remaining badge
+        await env.byId.get("timer-120").click();
+        assert.strictEqual(env.byId.get("overview-timer").textContent, "Timer 02:00");
+        assert.ok(!env.byId.get("overview-timer").classList.contains("hidden"));
+        await env.byId.get("stop-countdown-btn").click();
+        assert.ok(env.byId.get("overview-timer").classList.contains("hidden"));
+
+        // Server CountdownStarted & CountdownStopped
+        env.emitEvent("CountdownStarted", { room_id: 201, countdown_id: 9, seconds: 10, type: "match_start" });
+        await env.flush();
+        assert.strictEqual(env.byId.get("cur-match-status").textContent, "Countdown");
+        assert.strictEqual(env.byId.get("overview-start-countdown").textContent, "Start 00:10");
+        assert.ok(!env.byId.get("overview-start-countdown").classList.contains("hidden"));
+
+        env.emitEvent("CountdownStopped", { room_id: 201, countdown_id: 9, type: "match_start" });
+        await env.flush();
+        assert.strictEqual(env.byId.get("cur-match-status").textContent, "Idle");
+        assert.ok(env.byId.get("overview-start-countdown").classList.contains("hidden"));
+    });
+
+    it("colors chat senders by team/ref, supports chat toolbar toggles & Save Log, and preserves scroll position", async () => {
+        window.switchRoom(201);
+        await env.flush();
+
+        // Populate chat from Red player, Blue player, Ref, and unrelated bystander
+        await env.emitChat({
+            event: "chat.message.new",
+            data: {
+                messages: [
+                    { message_id: 5001, channel_id: 9201, sender_id: 10, content: "red msg", timestamp: "2026-11-29T08:00:05Z" },
+                    { message_id: 5002, channel_id: 9201, sender_id: 20, content: "blue msg", timestamp: "2026-11-29T08:00:10Z" },
+                    { message_id: 5003, channel_id: 9201, sender_id: 1, content: "ref msg", timestamp: "2026-11-29T08:00:15Z" },
+                    { message_id: 5004, channel_id: 9201, sender_id: 30, content: "bystander msg", timestamp: "2026-11-29T08:00:20Z" }
+                ]
+            }
+        });
+        await env.flush();
+
+        const rows = env.byId.get("chat-messages").querySelectorAll(".chat-row");
+        assert.ok(rows[0].querySelector(".chat-username").classList.contains("chat-user-red"));
+        assert.ok(rows[1].querySelector(".chat-username").classList.contains("chat-user-blue"));
+        assert.ok(rows[2].querySelector(".chat-username").classList.contains("chat-user-ref"));
+        assert.ok(rows[2].querySelector(".chat-username").textContent.includes("[REF]"));
+        // Bystander chatter must NOT be added to referees list or styled as referee
+        assert.ok(!rows[3].querySelector(".chat-username").classList.contains("chat-user-ref"));
+        assert.strictEqual(window.rooms()[201].getRefereesList().some(r => r.id === 30), false);
+
+        // Team change updates existing message sender color in-place
+        env.emitEvent("UserTeamChanged", { room_id: 201, user_id: 10, team: "blue" });
+        await env.flush();
+        assert.ok(rows[0].querySelector(".chat-username").classList.contains("chat-user-blue"));
+
+        // Toggle UTC and Timestamps toolbar buttons
+        await env.byId.get("chat-utc-btn").click();
+        assert.strictEqual(env.byId.get("chat-utc-btn").textContent, "UTC");
+        assert.strictEqual(rows[0].querySelector(".chat-timestamp").textContent, "08:00:05 UTC");
+
+        await env.byId.get("chat-timestamps-btn").click();
+        assert.ok(rows[0].querySelector(".chat-timestamp").classList.contains("hidden"));
+        await env.byId.get("chat-timestamps-btn").click();
+        assert.ok(!rows[0].querySelector(".chat-timestamp").classList.contains("hidden"));
+
+        // Save Log toolbar button uses current UTC formatting
+        env.saveDialogCalls.length = 0;
+        await env.byId.get("chat-savelog-btn").click();
+        assert.strictEqual(env.saveDialogCalls.length, 1);
+        assert.ok(env.saveDialogCalls[0].data.includes("[08:00:05 UTC] PlayerRed: red msg"));
+
+        // AutoScroll toggle disables automatic scroll-to-bottom when turned off
+        const chatbox = env.byId.get("chat-messages");
+        for (let i = 0; i < 12; i++) {
+            window.room().addChatMsg(`pad ${i}`, "Chatter", "p30.png", "2026-11-29T08:01:00Z", 5100 + i, 30);
+        }
+        await env.byId.get("chat-autoscroll-btn").click(); // turn OFF
+        const prevMax = chatbox.scrollHeight - chatbox.clientHeight;
+        assert.strictEqual(chatbox.scrollTop, prevMax);
+        window.room().addChatMsg("should not yank", "Chatter", "p30.png", "2026-11-29T08:02:00Z", 5200, 30);
+        assert.strictEqual(chatbox.scrollTop, prevMax);
+        await env.byId.get("chat-autoscroll-btn").click(); // turn ON -> jumps to bottom
+        assert.strictEqual(chatbox.scrollTop, chatbox.scrollHeight - chatbox.clientHeight);
+    });
+
+    it("manages referees modal (view/remove) and !mp listrefs, plus built-in and custom mod presets", async () => {
+        window.switchRoom(201);
+        await env.flush();
+
+        // Open referees modal and verify self vs removable co-ref
+        await env.byId.get("add-referee").click();
+        const refRows = env.byId.get("referee-list").children;
+        assert.strictEqual(refRows.length, 2);
+        assert.strictEqual(refRows[0].querySelector(".remove-ref-btn"), null); // self cannot be removed
+        const removeBtn = refRows[1].querySelector(".remove-ref-btn");
+        assert.ok(removeBtn);
+
+        // Remove co-ref with confirmation
+        env.sentCommands.length = 0;
+        const removePromise = removeBtn.click();
+        await env.byId.get("confirm-ok").click();
+        await removePromise;
+        assert.ok(env.sentCommands.some(c => c[0] === "RemoveReferee" && c[1] === 201 && c[2] === 2));
+
+        // !mp listrefs prints current referees instead of Unimplemented
+        env.byId.get("chat-input").value = "!mp listrefs";
+        await env.byId.get("chat-send-btn").click();
+        await env.flush();
+        const lastSys = window.room().msg_history.at(-1).data[0];
+        assert.ok(lastSys.includes("Referees (1): RefUser (#1) [You]"));
+
+        // Built-in Mod Preset FM+NF applies NF + legal FreeMods via EditCurrentPlaylistItem
+        env.sentCommands.length = 0;
+        const fmNfBtn = env.byId.get("mod-presets-bar").children.find(b => b.dataset.preset_id === "builtin-fmnf");
+        assert.ok(fmNfBtn);
+        await fmNfBtn.click();
+        const presetCall = env.sentCommands.find(c => c[0] === "EditCurrentPlaylistItem");
+        assert.ok(presetCall);
+        assert.deepStrictEqual(presetCall[2].required_mods, [{ acronym: "NF" }]);
+        assert.ok(presetCall[2].allowed_mods.length > 0);
+        assert.ok(!presetCall[2].allowed_mods.some(m => m.acronym === "NF"));
+
+        // Custom Mod Preset creation, modal autofill, and deletion
+        await env.byId.get("toggle-custom-preset-btn").click();
+        env.byId.get("custom-preset-name").value = "DT1.2";
+        env.byId.get("custom-preset-required").value = "DT[1.2]";
+        env.byId.get("custom-preset-allowed").value = "HD";
+        env.byId.get("custom-preset-freestyle").checked = true;
+        await env.byId.get("custom-preset-save").click();
+
+        const customBtn = env.byId.get("mod-presets-bar").children.find(b => b.children[0]?.textContent === "DT1.2");
+        assert.ok(customBtn);
+
+        // Click matching preset inside Edit Playlist Modal to fill fields
+        const editModalPresetBtn = env.byId.get("edit-modal-presets").children.find(b => b.textContent === "DT1.2");
+        assert.ok(editModalPresetBtn);
+        await editModalPresetBtn.click();
+        assert.strictEqual(env.byId.get("popup-edit-required-mods").value, "DT[1.2]");
+        assert.strictEqual(env.byId.get("popup-edit-allowed-mods").value, "HD");
+        assert.strictEqual(env.byId.get("popup-edit-freestyle").checked, true);
+
+        // Delete custom preset
+        await customBtn.querySelector(".preset-delete-btn").click();
+        assert.strictEqual(env.byId.get("mod-presets-bar").children.some(b => b.children[0]?.textContent === "DT1.2"), false);
+    });
+
+    it("tracks tiered unread alerts across tab refreshes, respects mute, detaches/reattaches tabs, and shows update banner", async () => {
+        env.apiState.roomsList = [102, 201];
+        await env.byId.get("refresh-room-list").click();
+        await env.flush();
+
+        // View room 102 while room 201 stays in background
+        window.switchRoom(102);
+        await env.flush();
+
+        // General chat in background room 201 -> blue unread dot (no alert chime)
+        env.audioPlays.length = 0;
+        await env.emitChat({
+            event: "chat.message.new",
+            data: {
+                messages: [{ message_id: 6001, channel_id: 9201, sender_id: 20, content: "gl hf", timestamp: "2026-11-29T08:10:00Z" }]
+            }
+        });
+        const tab201 = env.byId.get("tabs").querySelector('[data-room_id="201"]');
+        const dot201 = tab201.querySelector("#notification");
+        assert.ok(!dot201.classList.contains("hidden"));
+        assert.ok(dot201.classList.contains("bg-sky-400"));
+        assert.strictEqual(env.audioPlays.length, 0);
+
+        // Keyword "ref" in background room 201 -> escalates to alert badge & plays sound
+        await env.emitChat({
+            event: "chat.message.new",
+            data: {
+                messages: [{ message_id: 6002, channel_id: 9201, sender_id: 20, content: "hey ref please abort", timestamp: "2026-11-29T08:10:05Z" }]
+            }
+        });
+        assert.ok(dot201.classList.contains("ring-red-500"));
+        assert.strictEqual(env.audioPlays.length, 1);
+
+        // Refreshing room list rebuilds tabs but preserves unread alert state
+        await env.byId.get("refresh-room-list").click();
+        await env.flush();
+        const rebuiltDot = env.byId.get("tabs").querySelector('[data-room_id="201"]').querySelector("#notification");
+        assert.ok(!rebuiltDot.classList.contains("hidden"));
+        assert.ok(rebuiltDot.classList.contains("ring-red-500"));
+
+        // Muting sound suppresses future audio alerts
+        await env.byId.get("sound-toggle").click();
+        assert.strictEqual(env.byId.get("sound-toggle").textContent, "🔇");
+        env.audioPlays.length = 0;
+        window.rooms()[201].sendNotification("ready");
+        assert.strictEqual(env.audioPlays.length, 0);
+        await env.byId.get("sound-toggle").click(); // unmute
+
+        // Canceling a pointer drag with Escape must NOT detach the tab
+        env.windowCalls.length = 0;
+        const tab201After = env.byId.get("tabs").querySelector('[data-room_id="201"]');
+        await tab201After.dispatch("pointerdown", { button: 0, clientX: 200, clientY: 20 });
+        await env.dispatchWindowEvent("pointermove", { clientX: 240, clientY: 140 });
+        await env.dispatchWindowEvent("keydown", { key: "Escape" });
+        await env.dispatchWindowEvent("pointerup", { clientX: 240, clientY: 140, screenX: 500, screenY: 220 });
+        await env.flush();
+        assert.strictEqual(env.windowCalls.some(c => c[0] === "DetachRoom"), false);
+
+        // Completed pointer release outside tab bar detaches the tab with coordinates
+        await tab201After.dispatch("pointerdown", { button: 0, clientX: 200, clientY: 20 });
+        await env.dispatchWindowEvent("pointermove", { clientX: 400, clientY: 160 });
+        await env.dispatchWindowEvent("pointerup", { clientX: 400, clientY: 160, screenX: 500, screenY: 220 });
+        await env.flush();
+        const detachCall = env.windowCalls.find(c => c[0] === "DetachRoom" && c[1] === 201);
+        assert.ok(detachCall);
+        assert.strictEqual(window.rooms()[201], undefined);
+        const transferredSnapshot = detachCall[2];
+        assert.ok(transferredSnapshot.msg_history.some(m => m.id === 6002));
+        assert.deepStrictEqual(detachCall[3], { x: 500, y: 220 });
+
+        // Once marked detached, clicking its tab focuses the detached window instead of rejoining
+        env.emitDetachedRoomsChanged([201]);
+        assert.ok(tab201After.classList.contains("tab-detached"));
+        env.windowCalls.length = 0;
+        await tab201After.click();
+        assert.ok(env.windowCalls.some(c => c[0] === "FocusDetachedRoom" && c[1] === 201));
+
+        // Detached room unread alerts relayed from detached window update and clear the main tab dot
+        env.emitRoomUnreadChanged({ roomId: 201, level: 2 });
+        assert.ok(!tab201After.querySelector("#notification").classList.contains("hidden"));
+        assert.ok(tab201After.querySelector("#notification").classList.contains("ring-red-500"));
+        env.emitRoomUnreadChanged({ roomId: 201, level: 0 });
+        assert.ok(tab201After.querySelector("#notification").classList.contains("hidden"));
+
+        // Docking back restores snapshot seamlessly into main window
+        env.emitDetachedRoomsChanged([]);
+        await env.emitRoomReattached({ roomId: 201, snapshot: transferredSnapshot });
+        await env.flush();
+        assert.ok(window.rooms()[201]);
+        assert.strictEqual(window.room().id, 201);
+        assert.ok(window.rooms()[201].msg_history.some(m => m.id === 6002));
+
+        // Startup update banner displays, opens trusted release page, and dismisses
+        const releaseUrl = "https://github.com/MizuIro-H/apl-ref-mzir/releases/tag/v0.8.0-mzir-4";
+        env.emitUpdateAvailable({ hasUpdate: true, latestVersion: "v0.8.0-mzir-4", releaseUrl });
+        assert.ok(!env.byId.get("update-banner").classList.contains("hidden"));
+        assert.ok(env.byId.get("update-banner-text").textContent.includes("v0.8.0-mzir-4"));
+        await env.byId.get("update-banner-download").click();
+        assert.deepStrictEqual(env.openedReleaseUrls, [releaseUrl]);
+        await env.byId.get("update-banner-dismiss").click();
+        assert.ok(env.byId.get("update-banner").classList.contains("hidden"));
+    });
+
+    it("handles Codex review edge cases: deduped joins, unopened pop-out hydration, coexisting countdowns, pending ref retention, and cross-window storage sync", async () => {
+        // 1. Concurrent switchRoom + detachRoomById on unopened room 205 issues only ONE JoinRoom
+        //    and synchronously seeds player state in the snapshot even before GetUser/history finish.
+        env.apiState.joinResponses[205] = {
+            success: true,
+            data: makeRoomResponse(205, {
+                name: "Unopened Room 205",
+                players: [
+                    { user_id: 10, team: "red", mods: [{ acronym: "HD" }], status: "ready", style: null }
+                ]
+            })
+        };
+        env.apiState.channelMessages[9205] = [
+            { message_id: 7001, sender_id: 10, content: "early history", timestamp: "2026-11-29T09:00:00Z", sender: { id: 10, username: "PlayerRed", avatar_url: "p10.png" } }
+        ];
+        let resolve205Join;
+        const origJoin = window.osu.JoinRoom;
+        const origGetChannelMessages = window.api.api.GetChannelMessages;
+        let allowHistory205 = false;
+        let join205Count = 0;
+        window.osu.JoinRoom = (id) => {
+            if (id === 205) {
+                join205Count++;
+                return new Promise(r => { resolve205Join = r; });
+            }
+            return origJoin(id);
+        };
+        window.api.api.GetChannelMessages = (ch) => {
+            if (ch === 9205 && !allowHistory205) {
+                // 模拟首次拆窗瞬间历史请求尚未返回
+                return new Promise(() => {});
+            }
+            return origGetChannelMessages(ch);
+        };
+
+        env.windowCalls.length = 0;
+        window.switchRoom(205);
+        const detachPromise = window.detachRoomById(205);
+        resolve205Join(env.apiState.joinResponses[205]);
+        await detachPromise;
+        window.osu.JoinRoom = origJoin;
+
+        assert.strictEqual(join205Count, 1);
+        const detach205 = env.windowCalls.find(c => c[0] === "DetachRoom" && c[1] === 205);
+        assert.ok(detach205);
+        // Player 10 must already be seeded synchronously in snapshot with team & status
+        assert.strictEqual(detach205[2].players["10"].team, "red");
+        assert.strictEqual(detach205[2].players["10"].status, "ready");
+        assert.strictEqual(detach205[2].history_loaded, false);
+
+        // Restoring that snapshot hydrates chat history & real username in receiving window
+        allowHistory205 = true;
+        await env.emitRoomReattached({ roomId: 205, snapshot: detach205[2] });
+        await env.flush();
+        window.api.api.GetChannelMessages = origGetChannelMessages;
+        assert.strictEqual(window.rooms()[205].players[10].user.username, "PlayerRed");
+        assert.ok(window.rooms()[205].msg_history.some(m => m.id === 7001));
+
+        // 2. Coexisting match_start and server_shutting_down countdowns do not overwrite each other
+        env.emitEvent("CountdownStarted", { room_id: 205, countdown_id: 11, seconds: 10, type: "match_start" });
+        env.emitEvent("CountdownStarted", { room_id: 205, countdown_id: 12, seconds: 120, type: "server_shutting_down" });
+        await env.flush();
+        const cdText = env.byId.get("overview-start-countdown").textContent;
+        assert.ok(cdText.includes("Start "));
+        assert.ok(cdText.includes("Shutdown "));
+        // MatchStarted clears only match_start while preserving Shutdown countdown
+        env.emitEvent("MatchStarted", { room_id: 205 });
+        await env.flush();
+        const cdAfterStart = env.byId.get("overview-start-countdown").textContent;
+        assert.ok(!cdAfterStart.includes("Start "));
+        assert.ok(cdAfterStart.includes("Shutdown "));
+
+        // 3. Refresh (syncFromJoinResponse) preserves granted referees who have not joined the room yet
+        env.apiState.users[99] = { id: 99, username: "InvitedRef", avatar_url: "r99.png" };
+        env.emitEvent("RefereeAdded", { room_id: 205, user_id: 99 });
+        await env.flush();
+        assert.ok(window.rooms()[205].getRefereesList().some(r => r.id === 99));
+        window.rooms()[205].syncFromJoinResponse(makeRoomResponse(205, { referees: [{ user_id: 1 }] }));
+        assert.ok(window.rooms()[205].getRefereesList().some(r => r.id === 99));
+        env.emitEvent("RefereeRemoved", { room_id: 205, user_id: 99 });
+        await env.flush();
+        assert.strictEqual(window.rooms()[205].getRefereesList().some(r => r.id === 99), false);
+
+        // 4. Cross-window localStorage updates sync mute button and UTC setting via storage event
+        env.storage.set("apl_ref_sound_muted", "true");
+        await env.dispatchWindowEvent("storage", { key: "apl_ref_sound_muted" });
+        assert.strictEqual(env.byId.get("sound-toggle").textContent, "🔇");
+        env.storage.set("apl_ref_sound_muted", "false");
+        await env.dispatchWindowEvent("storage", { key: "apl_ref_sound_muted" });
+        assert.strictEqual(env.byId.get("sound-toggle").textContent, "🔔");
+
+        env.storage.set("apl_ref_chat_prefs_v1", JSON.stringify({ showTimestamps: true, useUTC: false, autoScroll: true }));
+        await env.dispatchWindowEvent("storage", { key: "apl_ref_chat_prefs_v1" });
+        assert.strictEqual(env.byId.get("chat-utc-btn").textContent, "Local");
     });
 });

@@ -1,5 +1,43 @@
-import { idFromUsername, osu, GetBeatmap, MODS, confirmUI, setUnlimited, refreshRoomList, setActiveEventRoom } from './utils.js'
+import {
+    idFromUsername,
+    osu,
+    GetBeatmap,
+    MODS,
+    confirmUI,
+    setUnlimited,
+    refreshRoomList,
+    setActiveEventRoom,
+    formatChatTimestamp,
+    formatCountdown,
+    getChatPrefs,
+    playNotificationSound,
+    setRoomUnread,
+    UNREAD_LEVEL,
+    exportRoomEvents,
+    importRoomEvents
+} from './utils.js'
 import { formatModForInput } from './modHandler.js'
+
+const STATUS_BADGE_CLASSES = {
+    idle: 'status-badge-idle',
+    ready: 'status-badge-ready',
+    playing: 'status-badge-playing',
+    finished_play: 'status-badge-finished',
+    spectating: 'status-badge-spectating',
+    referee: 'status-badge-referee'
+}
+const ALL_STATUS_BADGE_CLASSES = Object.values(STATUS_BADGE_CLASSES)
+
+const QUEUE_MODE_LABELS = {
+    host_only: 'Host Only',
+    all_players: 'All Players',
+    all_players_round_robin: 'Round Robin'
+}
+
+const MATCH_TYPE_LABELS = {
+    head_to_head: 'Head-To-Head',
+    team_versus: 'Team Versus'
+}
 
 function hideRoomActions() {
     document.getElementById('room-actions').classList.add('hidden')
@@ -11,25 +49,26 @@ function hideRoomActions() {
 }
 
 export class User {
-    constructor(id, user, team, mods, style, status) {
+    constructor(id, user, team, mods, style, status, needsProfileFetch = false) {
         this.id = id; // user id
         this.user = user // user json from api
         this.team = team // team: "red", "blue", "none"
         this.mods = mods; // array of Mods (mod acronym, settings)
         this.style = style; // idek man it's freestyle
         this.status = status // spectating or idle or playing or whatever
+        this.needsProfileFetch = Boolean(needsProfileFetch)
     }
 }
 
 export class Room {
     // stores all information about a room
-    constructor(resp, { autoShow = true } = {}) { // RoomJoinedResponse data 
+    constructor(resp, { autoShow = true, fromSnapshot = false } = {}) { // RoomJoinedResponse data
         this.queue = null
         this.active = autoShow // if it's currently showing itself
-        this.id = resp.room_id 
+        this.id = resp.room_id
         this.chat_channel_id = resp.chat_channel_id
         this.msg_history = []
-        this.fetchChannelMessages(true)
+        this.history_loaded = false
         this.name = resp.name
         this.password = resp.password
         // bumped on every updateUI so async renders can tell whether the DOM
@@ -38,6 +77,26 @@ export class Room {
         this.playlistItems = {}
         this.played_playlist_items = {}
         this.last_completed_playlist_id = null
+        this.players = {}
+        this.refs = {}
+        this.user_cache = {}
+        this.ref_ids = new Set()
+        this.known_teams = {}
+        this.last_scores = null
+        this.score_generation = 0
+        this.editing_playlist_item = 0
+        this.timer_countdown_id = null
+        this.timer_end_at = null
+        this.timer_remaining = null
+        this.timer_last_announced = null
+        this.server_countdowns = new Map()
+        this.server_countdown_interval = null
+
+        if (fromSnapshot) {
+            return
+        }
+
+        this.fetchChannelMessages(true)
         let latestPlayed = null
         for (const item of resp.playlist) {
             if (item.was_played) {
@@ -57,64 +116,211 @@ export class Room {
         }
         if (latestPlayed) this.last_completed_playlist_id = latestPlayed.id
         this.mode = this.updateMode()
-        this.players = {}
-        this.refs = {}
-        this.known_teams = {}
-        this.last_scores = null
-        this.score_generation = 0
-        // thank you spaceman 
-        // now it's beautiful
         this.max_participants = resp.max_participants || null
-        // seed the slot list up front: GetUser calls below are async, and
-        // updateUI runs before they resolve. null slots to render
-        // an empty player list until every user request comes back.
         this.player_slots = resp.state.slots ?? resp.players.map(p => p.user_id)
 
-        for (const ref of resp.referees) {
-            this.GetUser(ref.user_id).then(() => {
-                this.updateUI()
-                //this.refs[ref.user_id] = u
+        for (const ref of resp.referees ?? []) {
+            this.ref_ids.add(Number(ref.user_id))
+            this.GetUser(ref.user_id, 'ref').then(() => {
+                if (this.active) {
+                    this.updateUI()
+                    this.refreshChatSenderStyles()
+                }
             })
         }
+        // 同步预填充玩家状态/队伍/Mods，确保立即拆窗快照不会丢失玩家列表
         for (const p of resp.players) {
             this.known_teams[p.user_id] = p.team ?? "none"
+            this.players[p.user_id] = new User(
+                p.user_id,
+                { id: p.user_id, username: `User #${p.user_id}`, avatar_url: "" },
+                p.team ?? "none",
+                p.mods ?? [],
+                p.style ?? null,
+                p.status,
+                true
+            )
             this.GetUser(p.user_id, true).then(() => {
-                this.players[p.user_id].team = p.team ?? "none" // this is also set somewhere else but whatever
-                this.players[p.user_id].mods = p.mods
-                this.players[p.user_id].status = p.status
-                this.players[p.user_id].style = p.style
-                this.players[p.user_id].mods = p.mods
-                // TODO: maybe there's a cleaner way to do this?
-                // since it gets the stuff too slowly so yeah
-                this.updateUI()
+                if (!this.players[p.user_id]) return
+                if (this.active) {
+                    this.updateUI()
+                    this.refreshChatSenderStyles()
+                }
             })
         }
         this.type = resp.state.type ?? "head_to_head"
-        this.queue_mode = resp.queue_mode ?? "host_only" // why do these all have defaults?
+        this.queue_mode = resp.queue_mode ?? "host_only"
         this.locked = resp.state.locked ?? false
 
-        // "playing", "idle", etc
         this.status = resp.players.some(p => p.status === "playing") ? "Playing" : "Idle"
-        // i really need to think of a better way to do this
-        this.editing_playlist_item = 0;
         if (autoShow) this.showRoomActions()
-
-        this.timer_countdown_id = null
-        
     }
+
+    /**
+     * 从跨窗口移交的纯 JSON 快照重建 Room 实例，并补完尚未完成的资料与聊天历史加载
+     */
+    static fromSnapshot(snapshot, { autoShow = true } = {}) {
+        const room = new Room({
+            room_id: snapshot.id,
+            chat_channel_id: snapshot.chat_channel_id,
+            name: snapshot.name,
+            password: snapshot.password
+        }, { autoShow, fromSnapshot: true })
+
+        room.type = snapshot.type ?? "head_to_head"
+        room.queue_mode = snapshot.queue_mode ?? "host_only"
+        room.locked = Boolean(snapshot.locked)
+        room.status = snapshot.status ?? "Idle"
+        room.max_participants = snapshot.max_participants ?? null
+        room.player_slots = Array.isArray(snapshot.player_slots) ? [...snapshot.player_slots] : []
+        room.playlistItems = structuredClone(snapshot.playlistItems ?? {})
+        room.played_playlist_items = structuredClone(snapshot.played_playlist_items ?? {})
+        room.last_completed_playlist_id = snapshot.last_completed_playlist_id ?? null
+        room.known_teams = { ...(snapshot.known_teams ?? {}) }
+        room.last_scores = snapshot.last_scores ? structuredClone(snapshot.last_scores) : null
+        room.msg_history = Array.isArray(snapshot.msg_history) ? structuredClone(snapshot.msg_history) : []
+        room.history_loaded = Boolean(snapshot.history_loaded)
+        room.ref_ids = new Set((snapshot.ref_ids ?? []).map(Number))
+
+        for (const [id, p] of Object.entries(snapshot.players ?? {})) {
+            const u = new User(p.id, p.user, p.team, p.mods ?? [], p.style ?? null, p.status, Boolean(p.needsProfileFetch))
+            room.players[id] = u
+            room.user_cache[id] = u
+        }
+        for (const [id, r] of Object.entries(snapshot.refs ?? {})) {
+            const u = new User(r.id, r.user, r.team ?? "none", r.mods ?? [], r.style ?? null, r.status ?? "referee", Boolean(r.needsProfileFetch))
+            room.refs[id] = u
+            room.user_cache[id] = u
+            room.ref_ids.add(Number(r.id))
+        }
+
+        room.mode = room.updateMode()
+        if (Array.isArray(snapshot.events) && snapshot.events.length > 0) {
+            importRoomEvents(room.id, snapshot.events)
+        }
+
+        // 若拆窗发生在聊天历史或用户资料加载完成之前，由接收窗口继续补完
+        if (!room.history_loaded && room.chat_channel_id) {
+            room.fetchChannelMessages(true)
+        }
+        for (const p of Object.values(room.players)) {
+            if (p.needsProfileFetch) {
+                room.GetUser(p.id, true).then(() => {
+                    if (room.active) {
+                        room.updateUI()
+                        room.refreshChatSenderStyles()
+                    }
+                })
+            }
+        }
+        for (const rid of room.ref_ids) {
+            const existingRef = room.refs[rid]
+            if (!existingRef || existingRef.needsProfileFetch) {
+                room.GetUser(rid, 'ref').then(() => {
+                    if (room.active) {
+                        room.updateUI()
+                        room.refreshChatSenderStyles()
+                    }
+                })
+            }
+        }
+
+        // 无缝续接未结束的本地 Timer 与服务端倒计时（不重复向聊天发送开始提示）
+        if (snapshot.timer_end_at && snapshot.timer_end_at > Date.now()) {
+            const remaining = Math.ceil((snapshot.timer_end_at - Date.now()) / 1000)
+            if (remaining > 0) {
+                room.startTimer(remaining, { announceStart: false, endAt: snapshot.timer_end_at })
+            }
+        }
+        const countdownEntries = Array.isArray(snapshot.server_countdowns)
+            ? snapshot.server_countdowns
+            : (snapshot.server_countdown ? [snapshot.server_countdown] : [])
+        for (const cd of countdownEntries) {
+            if (cd?.endAt && cd.endAt > Date.now()) {
+                room.startServerCountdown((cd.endAt - Date.now()) / 1000, cd.type, cd.id, cd.endAt)
+            }
+        }
+
+        if (autoShow) room.showRoomActions()
+        return room
+    }
+
+    /**
+     * 导出当前房间的可序列化完整状态快照（供 Tab 拆出/合回主窗口使用）
+     */
+    serialize() {
+        const serializeUsers = (map) => {
+            const out = {}
+            for (const [id, u] of Object.entries(map)) {
+                if (!u) continue
+                out[id] = {
+                    id: u.id,
+                    user: u.user,
+                    team: u.team,
+                    mods: u.mods,
+                    style: u.style,
+                    status: u.status,
+                    needsProfileFetch: Boolean(u.needsProfileFetch)
+                }
+            }
+            return out
+        }
+        return {
+            id: this.id,
+            chat_channel_id: this.chat_channel_id,
+            name: this.name,
+            password: this.password,
+            type: this.type,
+            queue_mode: this.queue_mode,
+            locked: this.locked,
+            status: this.status,
+            max_participants: this.max_participants,
+            player_slots: [...this.player_slots],
+            players: serializeUsers(this.players),
+            refs: serializeUsers(this.refs),
+            ref_ids: Array.from(this.ref_ids),
+            known_teams: { ...this.known_teams },
+            playlistItems: structuredClone(this.playlistItems),
+            played_playlist_items: structuredClone(this.played_playlist_items),
+            last_completed_playlist_id: this.last_completed_playlist_id,
+            last_scores: this.last_scores ? structuredClone(this.last_scores) : null,
+            msg_history: structuredClone(this.msg_history),
+            history_loaded: this.history_loaded,
+            timer_end_at: this.timer_end_at,
+            server_countdowns: Array.from(this.server_countdowns.values()).map(cd => ({ ...cd })),
+            events: exportRoomEvents(this.id)
+        }
+    }
+
+    /**
+     * 移交窗口前停止本窗口的定时器句柄，避免源窗口与目标窗口重复播报
+     */
+    pauseTimersForTransfer() {
+        if (this.timer_countdown_id != null) {
+            clearInterval(this.timer_countdown_id)
+            this.timer_countdown_id = null
+        }
+        if (this.server_countdown_interval != null) {
+            clearInterval(this.server_countdown_interval)
+            this.server_countdown_interval = null
+        }
+    }
+
     fetchChannelMessages(scrollToBottom = true) {
         if (!this.chat_channel_id) return
         window.api.api.GetChannelMessages(this.chat_channel_id).then(x => {
             console.log(x)
             if (!x?.success || !Array.isArray(x.data)) return
+            this.history_loaded = true
             const existingIds = new Set(this.msg_history.map(m => m.id).filter(id => id != null))
             const fetched = []
             for (let msg of x.data) {
                 if (msg.message_id != null && existingIds.has(msg.message_id)) continue
+                const senderId = msg.sender_id ?? msg.sender?.id ?? null
                 fetched.push({
                     id: msg.message_id ?? null,
                     type: "chat",
-                    data: [msg.content, msg.sender.username, msg.sender.avatar_url, msg.timestamp],
+                    data: [msg.content, msg.sender.username, msg.sender.avatar_url, msg.timestamp, senderId],
                     timestamp: msg.timestamp
                 })
             }
@@ -127,6 +333,7 @@ export class Room {
             if (this.active) this.renderChat(scrollToBottom)
         })
     }
+
     syncFromJoinResponse(resp) {
         this.chat_channel_id = resp.chat_channel_id ?? this.chat_channel_id
         this.name = resp.name
@@ -166,62 +373,116 @@ export class Room {
         for (const pid of Object.keys(this.players)) {
             if (!activePlayerIds.has(Number(pid))) delete this.players[pid]
         }
-        const activeRefIds = new Set(resp.referees.map(r => r.user_id))
-        for (const rid of Object.keys(this.refs)) {
-            if (!activeRefIds.has(Number(rid))) delete this.refs[rid]
+        // 合并服务端在房裁判，保留已授权但尚未进房的裁判（仅由 RefereeRemoved / 主动移除删除）
+        for (const ref of resp.referees ?? []) {
+            this.ref_ids.add(Number(ref.user_id))
         }
 
         const anyPlaying = resp.players.some(p => p.status === "playing")
         if (anyPlaying) {
             this.status = "Playing"
+            this.stopServerCountdown(null, { type: "match_start" })
         } else if (this.status === "Playing") {
             this.status = "Idle"
         }
 
-        for (const ref of resp.referees) {
-            this.GetUser(ref.user_id).then(() => {
-                if (this.active) this.updateUI()
+        for (const ref of resp.referees ?? []) {
+            this.GetUser(ref.user_id, 'ref').then(() => {
+                if (this.active) {
+                    this.updateUI()
+                    this.refreshChatSenderStyles()
+                }
             })
         }
         for (const p of resp.players) {
             this.known_teams[p.user_id] = p.team ?? "none"
+            const existing = this.players[p.user_id]
+            if (existing) {
+                existing.team = p.team ?? "none"
+                existing.mods = p.mods ?? []
+                existing.status = p.status
+                existing.style = p.style ?? null
+            } else {
+                this.players[p.user_id] = new User(
+                    p.user_id,
+                    { id: p.user_id, username: `User #${p.user_id}`, avatar_url: "" },
+                    p.team ?? "none",
+                    p.mods ?? [],
+                    p.style ?? null,
+                    p.status,
+                    true
+                )
+            }
             this.GetUser(p.user_id, true).then(() => {
                 if (!this.players[p.user_id]) return
-                this.players[p.user_id].team = p.team ?? "none"
-                this.players[p.user_id].mods = p.mods
-                this.players[p.user_id].status = p.status
-                this.players[p.user_id].style = p.style
-                if (this.active) this.updateUI()
+                if (this.active) {
+                    this.updateUI()
+                    this.refreshChatSenderStyles()
+                }
             })
         }
 
         this.fetchChannelMessages(false)
-        if (this.active) this.updateUI()
+        if (this.active) {
+            this.updateUI()
+            this.refreshChatSenderStyles()
+        }
     }
+
     updateMode() {
-        // the '?? 0' bound after the property access, so a missing order==0 item
-        // threw instead of falling back. that happens whenever the current item was
-        // just played or the playlist is momentarily empty between events.
         this.mode = Object.values(this.playlistItems).find(x => x.order == 0)?.ruleset_id ?? 0
         return this.mode
     }
-    async GetUser(user_id, normal) {
-        normal = normal ?? false
-        user_id = idFromUsername(user_id, this.players, this.refs) ?? user_id
-        let user = this.players[user_id] ?? this.refs[user_id]
-        if (user != undefined) {
-            // presence handlers just miss refs all the time so cache refs in players and refs 
-            if (normal) this.players[user_id] = user
-            return user
-        } else {
-            console.log("grabbing new player!!", user_id, normal)
-            user = (await window.api.api.GetUser(user_id)).data
-            let ret = new User(user.id, user, "none", [], null, normal ? null : "referee")
-            if (normal) this.players[user.id] = ret
-            if (!normal) this.refs[user.id] = ret
-            console.log(ret)
-            return ret
+
+    async GetUser(user_id, role = false) {
+        user_id = idFromUsername(user_id, this.players, this.refs) ?? idFromUsername(user_id, this.user_cache) ?? user_id
+        let existing = this.players[user_id] ?? this.refs[user_id] ?? this.user_cache[user_id]
+        if (existing != undefined && !existing.needsProfileFetch) {
+            if (role === true) this.players[existing.id] = existing
+            if (role === 'ref') this.refs[existing.id] = existing
+            this.user_cache[existing.id] = existing
+            return existing
         }
+        console.log("grabbing new player!!", user_id, role)
+        const profile = (await window.api.api.GetUser(user_id)).data
+        if (existing != undefined) {
+            existing.user = profile
+            existing.needsProfileFetch = false
+            this.user_cache[existing.id] = existing
+            if (role === true) this.players[existing.id] = existing
+            if (role === 'ref') this.refs[existing.id] = existing
+            return existing
+        }
+        let ret = new User(profile.id, profile, "none", [], null, role === 'ref' ? "referee" : null, false)
+        this.user_cache[profile.id] = ret
+        if (role === true) this.players[profile.id] = ret
+        if (role === 'ref') this.refs[profile.id] = ret
+        console.log(ret)
+        return ret
+    }
+
+    /**
+     * 获取当前房间全部裁判列表（自己置顶，其余按用户名排序）
+     */
+    getRefereesList() {
+        const selfId = window.me?.id != null ? Number(window.me.id) : null
+        const list = []
+        for (const id of this.ref_ids) {
+            if (!Number.isFinite(id)) continue
+            const cached = this.refs[id] ?? this.players[id] ?? this.user_cache[id]
+            const username = cached?.user?.username
+                ?? (selfId === id ? window.me?.username : null)
+                ?? `User #${id}`
+            list.push({
+                id,
+                username,
+                isSelf: selfId === id
+            })
+        }
+        return list.sort((a, b) => {
+            if (a.isSelf !== b.isSelf) return a.isSelf ? -1 : 1
+            return a.username.localeCompare(b.username)
+        })
     }
 
     showRoomActions() {
@@ -234,21 +495,31 @@ export class Room {
     }
 
     // UI Helpers and stuff
-    #addPlayer(user_id, player_status, name, team, is_ref) {
-        // "idle", "ready", "playing", "finished_play", "spectating"
+    #addPlayer(user_id, player_status, name, team, is_ref, slotNumber = null) {
+        // "idle", "ready", "playing", "finished_play", "spectating", "referee"
         if (is_ref) team = "none"
         const team_class = "team-" + team.toLowerCase() // only red and blue or none
         const template = document.getElementById("player-item")
         const clone = template.content.cloneNode(true);
-        clone.querySelector(".player-status").textContent = player_status
+        const slotEl = clone.querySelector(".player-slot")
+        if (slotEl && slotNumber != null) {
+            slotEl.textContent = `#${slotNumber}`
+        }
+        const statusEl = clone.querySelector(".player-status")
+        const normalizedStatus = String(player_status ?? "-").toLowerCase()
+        statusEl.textContent = player_status ?? "-"
+        for (const cls of ALL_STATUS_BADGE_CLASSES) {
+            statusEl.classList.remove(cls)
+        }
+        if (STATUS_BADGE_CLASSES[normalizedStatus]) {
+            statusEl.classList.add(STATUS_BADGE_CLASSES[normalizedStatus])
+        }
         clone.querySelector(".player-name").textContent = name
         const teamSpan = clone.querySelector(".player-team")
         teamSpan.classList.add(team_class)
         clone.getElementById("player-mods").textContent = "N/A"
         if (!is_ref) teamSpan.addEventListener("click", async () => {
-            if(this.players[user_id].team == "none") return;
-            // hi if this is causing problems just comment it
-            // it stops it from erroring of changing team when it's head-to-head
+            if (!this.players[user_id] || this.players[user_id].team == "none") return;
             const result = await osu.MoveUser(this.id, {
                 user_id,
                 team: this.players[user_id].team == "red" ? "blue" : "red"
@@ -257,9 +528,8 @@ export class Room {
         })
         teamSpan.style.cursor = 'pointer';
 
-        clone.querySelector(".player-item").dataset.user_id =user_id
-        
-        
+        clone.querySelector(".player-item").dataset.user_id = user_id
+
         const kickBtn = clone.querySelector(".kick-btn")
         kickBtn.addEventListener("click", async () => {
             const confirmed = await confirmUI("Kick Player", "Are you sure you want to kick " + name + "?")
@@ -267,7 +537,7 @@ export class Room {
                 await osu.KickPlayer(this.id, user_id)
             }
         })
-        
+
         document.getElementById("player-list").appendChild(clone)
     }
 
@@ -302,7 +572,6 @@ export class Room {
 
         clone.querySelector(".playlist-item").classList.add(playlist_id)
 
-
         const edit_btn = clone.querySelector(".edit-playlist-btn")
         edit_btn.addEventListener('click', () => {
             const item = this.playlistItems[playlist_id]
@@ -330,21 +599,16 @@ export class Room {
             document.getElementById('edit-playlist-modal').classList.add('visible')
         })
 
-        // grab the node before appending: 'clone' empties out once appended 
-        // and looking the node up globally after the await runs
-        // with another updateUI that already wiped and rebuilt the list.
-        // playlist item ids dont change on edit, so old and new nodes share
-        // the same class and querySelector would return the stale one.
         const item_el = clone.querySelector(".playlist-item")
         const title_el = item_el.querySelector('.playlist-item-id')
         document.getElementById("playlist-items").appendChild(clone)
 
         const gen = this.ui_generation
         const beatmap = await GetBeatmap(beatmap_id)
-        // a newer updateUI() ran while we were waiting; this node is orphaned
         if (gen !== this.ui_generation || !item_el.isConnected) return
         title_el.textContent = beatmap.beatmapset.title + ` [${beatmap.version}]`
     }
+
     #addModSettingUI(mod_list, mod, mod_template) {
         this.updateMode()
         let empty = true
@@ -352,29 +616,29 @@ export class Room {
         const settings_div = mod_clone.querySelector(".mod-item")
         let mod_name = settings_div.querySelector(".mod-item-name")
         let mod_settings = settings_div.querySelector(".mod-item-settings")
-        const mod_info = MODS[this.mode].Mods.find(x => x.Acronym == mod.acronym)
-        // settings is in the form of {option: number|string|boolean} im pretty sure
+        const mod_info = MODS[this.mode]?.Mods.find(x => x.Acronym == mod.acronym)
         let settings_text = []
-        for (const setting of Object.entries(mod.settings)) {
-            // MODS()[0].Mods.find(x => x.Acronym == "DA").Settings.find(x => x.Name == "circle_size").Label
-            let label = mod_info.Settings.find(x => x.Name == setting[0]).Label;
-            settings_text.push(`${label}:${setting[1]}`)
+        if (mod.settings && mod_info) {
+            for (const setting of Object.entries(mod.settings)) {
+                const settingMeta = mod_info.Settings.find(x => x.Name == setting[0])
+                let label = settingMeta ? settingMeta.Label : setting[0]
+                settings_text.push(`${label}:${setting[1]}`)
+            }
         }
         settings_text = settings_text.join(", ")
         const undefault_settings = mod.settings != null && Object.entries(mod.settings).length != 0
-        if (undefault_settings) {
+        if (undefault_settings && mod_info) {
             empty = false
-            
             mod_name.textContent = mod_info.Name
             mod_settings.textContent = settings_text
         }
-        if (undefault_settings) mod_list.appendChild(mod_clone)
-        return {empty, undefault_settings}
+        if (undefault_settings && mod_info) mod_list.appendChild(mod_clone)
+        return { empty, undefault_settings }
     }
+
     async #addVerboseMods(user_id, mods) {
         const gen = this.ui_generation
         let user = await this.GetUser(user_id, true)
-        // GetUser can hit the api; return if room was switched or UI was rebuilt while we waited
         if (!this.active || gen !== this.ui_generation) return
         const verboseMods = document.getElementById("mods-verbose-container");
         const cur = verboseMods.querySelector(`[data-user_id="${user_id}"]`)
@@ -393,53 +657,229 @@ export class Room {
             if (undefault_settings) user_div.textContent = user != undefined ? user.user.username : user_id
         }
         if (empty) {
-            if (cur != null) cur.remove() // delete it if previously modded
+            if (cur != null) cur.remove()
             return;
         }
         mod_div.dataset.user_id = user_id
         if (cur == null) verboseMods.appendChild(clone)
     }
-    startTimer(seconds) {
+
+    /**
+     * 启动本地裁判倒计时，基于绝对截止时间计算剩余时长以抵御节流/休眠漂移
+     */
+    startTimer(seconds, { announceStart = true, endAt = null } = {}) {
         clearInterval(this.timer_countdown_id);
+        const total = Math.max(1, Math.round(Number(seconds) || 0))
         const informTimes = [30, 15, 10, 5]
-        window.api.api.SendMessage(this.chat_channel_id, `Started a countdown for ${seconds} seconds`)
-        let elapsed = 0
+        this.timer_end_at = endAt ?? (Date.now() + total * 1000)
+        this.timer_remaining = Math.max(1, Math.ceil((this.timer_end_at - Date.now()) / 1000))
+        this.timer_last_announced = this.timer_remaining
+        if (announceStart) {
+            window.api.api.SendMessage(this.chat_channel_id, `Started a countdown for ${total} seconds`)
+        }
+        this.updateTimerUI()
         this.timer_countdown_id = setInterval(() => {
-            //console.log(elapsed, seconds)
-            if (elapsed >= seconds) {
+            if (!this.timer_end_at) {
                 clearInterval(this.timer_countdown_id)
-                window.api.api.SendMessage(this.chat_channel_id, "The countdown has ended.")
                 this.timer_countdown_id = null
-                return;
+                return
             }
-            if (informTimes.includes(seconds - elapsed) || (seconds - elapsed) % 60 == 0) {
-                let msg = "The countdown has "
-                msg += (seconds-elapsed) >= 60 ? `${Math.floor((seconds - elapsed) / 60)} minutes ` : ""
-                msg += (seconds - elapsed) % 60 != 0 ? `${(seconds - elapsed) % 60} seconds remaining.` : "remaining."
-                window.api.api.SendMessage(this.chat_channel_id, msg)
+            const remaining = Math.max(0, Math.ceil((this.timer_end_at - Date.now()) / 1000))
+            if (remaining <= 0) {
+                clearInterval(this.timer_countdown_id)
+                this.timer_countdown_id = null
+                this.timer_end_at = null
+                this.timer_remaining = null
+                this.timer_last_announced = null
+                this.updateTimerUI()
+                window.api.api.SendMessage(this.chat_channel_id, "The countdown has ended.")
+                return
             }
-            elapsed += 1;
-        }, 1000)
+            if (remaining !== this.timer_remaining) {
+                this.timer_remaining = remaining
+                this.updateTimerUI()
+                if (
+                    remaining !== this.timer_last_announced &&
+                    (informTimes.includes(remaining) || remaining % 60 === 0)
+                ) {
+                    this.timer_last_announced = remaining
+                    let msg = "The countdown has "
+                    msg += remaining >= 60 ? `${Math.floor(remaining / 60)} minutes ` : ""
+                    msg += remaining % 60 !== 0 ? `${remaining % 60} seconds remaining.` : "remaining."
+                    window.api.api.SendMessage(this.chat_channel_id, msg)
+                }
+            }
+        }, 500)
         return this.timer_countdown_id;
     }
+
     stopTimer(silent = false) {
-        if (this.timer_countdown_id != null) {
+        if (this.timer_countdown_id != null || this.timer_remaining != null) {
             clearInterval(this.timer_countdown_id);
-            if (!silent) this.addSystemMsg("Timer countdown aborted.");
+            if (!silent && this.timer_countdown_id != null) this.addSystemMsg("Timer countdown aborted.");
             this.timer_countdown_id = null;
+            this.timer_end_at = null;
+            this.timer_remaining = null;
+            this.timer_last_announced = null;
+            this.updateTimerUI();
         }
     }
+
+    /**
+     * 按 ID 并发跟踪多个服务端倒计时（允许 match_start 与 server_shutting_down 共存）
+     */
+    startServerCountdown(seconds, type = "match_start", countdownId = null, endAt = null) {
+        const secs = Math.max(0, Number(seconds) || 0)
+        const key = countdownId != null ? `id:${countdownId}` : `type:${type}`
+        const targetEndAt = endAt ?? (Date.now() + secs * 1000)
+        if (targetEndAt <= Date.now()) {
+            this.stopServerCountdown(countdownId, { type })
+            return
+        }
+        this.server_countdowns.set(key, {
+            id: countdownId,
+            type,
+            endAt: targetEndAt
+        })
+        this.updateTimerUI()
+        if (this.server_countdown_interval == null) {
+            this.server_countdown_interval = setInterval(() => {
+                const now = Date.now()
+                let expiredMatchStart = false
+                for (const [k, entry] of this.server_countdowns.entries()) {
+                    if (entry.endAt <= now) {
+                        if (entry.type === "match_start") expiredMatchStart = true
+                        this.server_countdowns.delete(k)
+                    }
+                }
+                if (this.server_countdowns.size === 0) {
+                    clearInterval(this.server_countdown_interval)
+                    this.server_countdown_interval = null
+                }
+                if (expiredMatchStart && this.status === "Countdown" && !this.hasServerCountdownType("match_start")) {
+                    this.status = "Idle"
+                    const statusEl = document.getElementById("cur-match-status")
+                    if (this.active && statusEl) statusEl.textContent = this.status
+                }
+                this.updateTimerUI()
+            }, 500)
+        }
+    }
+
+    hasServerCountdownType(type) {
+        const now = Date.now()
+        for (const entry of this.server_countdowns.values()) {
+            if (entry.type === type && entry.endAt > now) return true
+        }
+        return false
+    }
+
+    stopServerCountdown(countdownId = null, { type = null } = {}) {
+        if (countdownId != null) {
+            this.server_countdowns.delete(`id:${countdownId}`)
+        } else if (type != null) {
+            for (const [k, entry] of this.server_countdowns.entries()) {
+                if (entry.type === type) this.server_countdowns.delete(k)
+            }
+        } else {
+            this.server_countdowns.clear()
+        }
+        if (this.server_countdowns.size === 0 && this.server_countdown_interval != null) {
+            clearInterval(this.server_countdown_interval)
+            this.server_countdown_interval = null
+        }
+        this.updateTimerUI()
+    }
+
+    updateTimerUI() {
+        if (!this.active) return
+        const now = Date.now()
+        const timerBadge = document.getElementById("overview-timer")
+        if (timerBadge) {
+            const rem = this.timer_end_at ? Math.max(0, Math.ceil((this.timer_end_at - now) / 1000)) : 0
+            if (rem > 0) {
+                this.timer_remaining = rem
+                timerBadge.textContent = `Timer ${formatCountdown(rem)}`
+                timerBadge.classList.remove("hidden")
+            } else {
+                timerBadge.textContent = ""
+                timerBadge.classList.add("hidden")
+            }
+        }
+        const startBadge = document.getElementById("overview-start-countdown")
+        if (startBadge) {
+            const parts = []
+            for (const entry of this.server_countdowns.values()) {
+                const rem = Math.max(0, Math.ceil((entry.endAt - now) / 1000))
+                if (rem <= 0) continue
+                const label = entry.type === "server_shutting_down" ? "Shutdown" : "Start"
+                parts.push({ order: entry.type === "match_start" ? 0 : 1, text: `${label} ${formatCountdown(rem)}` })
+            }
+            parts.sort((a, b) => a.order - b.order)
+            if (parts.length > 0) {
+                startBadge.textContent = parts.map(p => p.text).join(" · ")
+                startBadge.classList.remove("hidden")
+            } else {
+                startBadge.textContent = ""
+                startBadge.classList.add("hidden")
+            }
+        }
+    }
+
+    /**
+     * 解析聊天发言者在当前房间的队伍颜色与裁判角色
+     */
+    resolveSenderRole(username, senderId = null) {
+        let uid = senderId != null ? Number(senderId) : null
+        if (!Number.isFinite(uid)) {
+            const found = idFromUsername(username, this.players, this.refs)
+            uid = found != null ? Number(found) : null
+        }
+        let team = "none"
+        if (uid != null && this.type === "team_versus") {
+            const candidate = this.players[uid]?.team ?? this.known_teams[uid] ?? "none"
+            if (candidate === "red" || candidate === "blue") {
+                team = candidate
+            }
+        }
+        const isRef = uid != null && (this.ref_ids.has(uid) || Boolean(this.refs[uid]))
+        return { team, isRef }
+    }
+
+    #applySenderStyle(usernameEl, username, senderId = null) {
+        if (!usernameEl) return
+        const { team, isRef } = this.resolveSenderRole(username, senderId)
+        usernameEl.classList.remove("chat-user-red", "chat-user-blue", "chat-user-ref")
+        if (team === "red") {
+            usernameEl.classList.add("chat-user-red")
+        } else if (team === "blue") {
+            usernameEl.classList.add("chat-user-blue")
+        } else if (isRef) {
+            usernameEl.classList.add("chat-user-ref")
+        }
+        usernameEl.textContent = isRef ? `${username} [REF]` : username
+    }
+
     #createMessageNode(entry) {
         if (entry.type == "chat") {
-            const [msg, username, pfp, rawTimestamp] = entry.data
-            const timestamp = new Date(rawTimestamp).toLocaleTimeString()
+            const [msg, username, pfp, rawTimestamp, senderId = null] = entry.data
+            const prefs = getChatPrefs()
+            const timestamp = formatChatTimestamp(rawTimestamp, prefs.useUTC)
             const template = document.getElementById("chat-message")
             const clone = template.content.cloneNode(true)
+            const row = clone.firstElementChild
+            if (row) {
+                row.dataset.sender_name = username ?? ""
+                if (senderId != null) row.dataset.sender_id = String(senderId)
+                row.dataset.raw_timestamp = rawTimestamp ?? ""
+            }
 
             clone.querySelector('.chat-avatar').src = pfp
-            clone.querySelector('.chat-username').textContent = username
+            this.#applySenderStyle(clone.querySelector('.chat-username'), username, senderId)
             clone.querySelector('.chat-message').textContent = msg
-            clone.querySelector('.chat-timestamp').textContent = timestamp
+            const tsEl = clone.querySelector('.chat-timestamp')
+            tsEl.textContent = timestamp
+            tsEl.classList.toggle("hidden", !prefs.showTimestamps)
             return clone
         }
         const template = document.getElementById("sys-message")
@@ -447,24 +887,62 @@ export class Room {
         clone.querySelector('.sys-message').textContent = Array.isArray(entry.data) ? entry.data.join(' ') : entry.data
         return clone
     }
+
+    /**
+     * 原地刷新聊天消息的队伍/裁判着色，不破坏滚动条位置
+     */
+    refreshChatSenderStyles() {
+        if (!this.active) return
+        const chatbox = document.getElementById("chat-messages")
+        if (!chatbox) return
+        for (const row of chatbox.children) {
+            const usernameEl = row.querySelector?.('.chat-username')
+            if (!usernameEl) continue
+            const username = row.dataset?.sender_name ?? usernameEl.textContent.replace(/\s+\[REF\]$/, "")
+            const senderId = row.dataset?.sender_id ? Number(row.dataset.sender_id) : null
+            this.#applySenderStyle(usernameEl, username, senderId)
+        }
+    }
+
+    /**
+     * 原地刷新聊天时间戳格式（UTC/本地）与显隐，不破坏滚动条位置
+     */
+    refreshChatMetadata() {
+        if (!this.active) return
+        const chatbox = document.getElementById("chat-messages")
+        if (!chatbox) return
+        const prefs = getChatPrefs()
+        for (const row of chatbox.children) {
+            const tsEl = row.querySelector?.('.chat-timestamp')
+            if (!tsEl) continue
+            if (row.dataset?.raw_timestamp) {
+                tsEl.textContent = formatChatTimestamp(row.dataset.raw_timestamp, prefs.useUTC)
+            }
+            tsEl.classList.toggle("hidden", !prefs.showTimestamps)
+        }
+    }
+
     appendMessage(entry) {
         if (entry.id != null && this.msg_history.some(m => m.id === entry.id)) return
         this.msg_history.push(entry)
         if (!this.active) return
 
         const chatbox = document.getElementById("chat-messages")
+        const prefs = getChatPrefs()
         const wasAtBottom = chatbox.scrollHeight - chatbox.scrollTop - chatbox.clientHeight < 50
         document.getElementById("no-messages")?.remove()
         chatbox.appendChild(this.#createMessageNode(entry))
 
-        if (wasAtBottom) {
+        if (prefs.autoScroll && wasAtBottom) {
             chatbox.scrollTop = chatbox.scrollHeight
         }
     }
+
     renderChat(scrollToBottom = true) {
         if (!this.active) return
         const chatbox = document.getElementById("chat-messages")
-        const wasAtBottom = scrollToBottom || (chatbox.scrollHeight - chatbox.scrollTop - chatbox.clientHeight < 50)
+        const prefs = getChatPrefs()
+        const wasAtBottom = (scrollToBottom && prefs.autoScroll) || (prefs.autoScroll && chatbox.scrollHeight - chatbox.scrollTop - chatbox.clientHeight < 50)
         const prevScrollTop = chatbox.scrollTop
 
         if (this.msg_history.length === 0) {
@@ -484,23 +962,26 @@ export class Room {
             chatbox.scrollTop = prevScrollTop
         }
     }
+
     addSystemMsg(msg) {
-        this.appendMessage({id: null, type: "system", data: [msg], timestamp: new Date().toISOString()})
+        this.appendMessage({ id: null, type: "system", data: [msg], timestamp: new Date().toISOString() })
     }
-    addChatMsg(msg, username, pfp, timestamp, messageId = null) {
-        this.appendMessage({id: messageId, type: "chat", data: [msg, username, pfp, timestamp], timestamp})
+
+    addChatMsg(msg, username, pfp, timestamp, messageId = null, senderId = null) {
+        this.appendMessage({ id: messageId, type: "chat", data: [msg, username, pfp, timestamp, senderId], timestamp })
     }
-    sendNotification(type) { // type unused for now, all the same
-        let tab = document.getElementById("tabs").querySelector(`[data-room_id="${this.id}"]`)
-        //if (!this.active) {
-        const effect = new Audio("sfx/osu-notification.wav")
-        effect.play();
-        tab?.querySelector("#notification")?.classList.remove("hidden")
+
+    sendNotification(type, level = UNREAD_LEVEL.ALERT) {
+        playNotificationSound()
+        const isVisible = this.active && (typeof document.hasFocus !== "function" || document.hasFocus())
+        if (!isVisible) {
+            setRoomUnread(this.id, level)
+        }
     }
+
     syncSettingsForm() {
         document.getElementById('settings-name').value = this.name ?? ''
         document.getElementById('settings-password').value = this.password ?? ''
-        // unlimited shows as a blank field rather than the string "null"
         document.getElementById('settings-maximum-participants').value = this.max_participants ?? ''
         setUnlimited('settings-unlimited', 'settings-maximum-participants', 'settings-slots-error', this.max_participants == null)
         document.getElementsByName("match_type")[0].checked = this.type == "head_to_head"
@@ -510,26 +991,68 @@ export class Room {
             queue_checkbox.checked = this.queue_mode == queue_modes[i];
         }
     }
+
+    /**
+     * 更新房间总览信息条（人数/上限/Ready 数、赛制、队列模式、锁房/密码、裁判数量与倒计时）
+     */
+    updateOverviewUI() {
+        if (!this.active) return
+        const activePlayers = Object.values(this.players).filter(p => p && p.status !== "referee")
+        const readyCount = activePlayers.filter(p => p.status === "ready").length
+        const capLabel = this.max_participants != null ? String(this.max_participants) : "∞"
+
+        const playersEl = document.getElementById("overview-players")
+        if (playersEl) {
+            playersEl.textContent = `Players ${activePlayers.length}/${capLabel} (${readyCount} ready)`
+        }
+        const typeEl = document.getElementById("overview-type")
+        if (typeEl) {
+            typeEl.textContent = MATCH_TYPE_LABELS[this.type] ?? this.type
+        }
+        const queueEl = document.getElementById("overview-queue")
+        if (queueEl) {
+            queueEl.textContent = QUEUE_MODE_LABELS[this.queue_mode] ?? this.queue_mode
+        }
+        const lockEl = document.getElementById("overview-lock")
+        if (lockEl) {
+            lockEl.textContent = this.locked ? "Locked" : "Unlocked"
+            lockEl.classList.toggle("overview-pill-warn", this.locked)
+        }
+        const pwEl = document.getElementById("overview-password")
+        if (pwEl) {
+            const hasPassword = Boolean(this.password && String(this.password).length > 0)
+            pwEl.classList.toggle("hidden", !hasPassword)
+        }
+        const refBtn = document.getElementById("add-referee")
+        if (refBtn) {
+            const count = this.ref_ids.size
+            refBtn.textContent = count > 0 ? `Referees (${count})` : "Referees"
+        }
+        this.updateTimerUI()
+    }
+
     updateUI() {
         if (!this.active) return
-        // Players
         console.log("Updating UI")
-        // invalidates any async render still on the way from a previous call
         this.ui_generation++
         document.getElementById("player-list").innerHTML = ''
         document.getElementById("mods-verbose-container").innerHTML = ''
-        for (const pid of this.player_slots) { // ordered properly
+        for (const [idx, pid] of this.player_slots.entries()) { // ordered properly
+            const slotNumber = idx + 1
             const player = this.players[pid] ?? this.refs[pid]
             if (!pid || !player) { // empty slot
                 const template = document.getElementById("empty-slot")
                 const clone = template.content.cloneNode(true);
+                const slotEl = clone.querySelector(".player-slot")
+                if (slotEl) slotEl.textContent = `#${slotNumber}`
                 document.getElementById("player-list").appendChild(clone)
             } else {
-                this.#addPlayer(player.id, player.status, player.user.username, player.team)
+                const isRef = player.status === "referee"
+                this.#addPlayer(player.id, player.status, player.user.username, player.team, isRef, slotNumber)
                 const playerDiv = document.querySelector(`[data-user_id="${player.id}"]`)
-                let mod_str = player.mods.map(item => item.acronym).join(" ")
+                let mod_str = (player.mods ?? []).map(item => item.acronym).join(" ")
                 playerDiv.querySelector(".player-mods").textContent = mod_str ? mod_str : "N/A"
-                this.#addVerboseMods(player.id, player.mods)
+                this.#addVerboseMods(player.id, player.mods ?? [])
             }
         }
 
@@ -545,7 +1068,7 @@ export class Room {
         const mod_list = req_mods_div.querySelector(".mods-list")
         const mod_template = document.getElementById("player-mod-item")
         mod_list.innerHTML = ""
-        if (cur != undefined) { // only happens during inbetween but
+        if (cur != undefined) {
             for (const mod of cur.required_mods) {
                 this.#addModSettingUI(mod_list, mod, mod_template)
             }
@@ -568,7 +1091,12 @@ export class Room {
         } else {
             document.getElementById("abort-match-btn").textContent = "Cancel Start";
         }
+
+        // Room Overview Bar & Referees count
+        this.updateOverviewUI()
+        window.refreshRefereesModal?.()
     }
+
     hideUI() {
         this.active = false
         document.getElementById("playlist-items").innerHTML = ""
@@ -583,8 +1111,10 @@ export class Room {
         setActiveEventRoom(null)
         refreshRoomList()
     }
+
     close() {
         this.stopTimer(true)
+        this.stopServerCountdown()
         this.hideUI()
     }
 }
@@ -610,14 +1140,17 @@ export class EventQueue {
         if (!this.processing) this.#queueLoop()
     }
 
-    async #queueLoop() { // TODO maybe add a flag for if we want to update UI
+    async #queueLoop() {
         this.processing = true;
         try {
-            await this.#drain()
+            while (this.arr.length > 0) {
+                await this.#drain()
+            }
         } finally {
-            // must always clear. if this stays always true, the queue never restarts
-            // and every later event is silently dropped while the UI stays frozen
             this.processing = false;
+            if (this.arr.length > 0) {
+                this.#queueLoop()
+            }
         }
     }
 
@@ -625,24 +1158,22 @@ export class EventQueue {
         while (this.arr.length > 0) {
             const ev = this.arr.shift()
             const data = ev.data
+            let refreshSenderColors = false
             try {
                 switch (ev.name) {
                 case "UserJoined": {
                     const user = await this.room.GetUser(data.user_id, true)
                     console.log(user.user.username, "has joined!!")
-                    //addPlayer(info.user_id, "idle", user.user.username, "none")
-                    // use what GetUser gave you, why read dict if all data is right here...
-                    // andalso  status doubles as the role marker, so don't kill a ref
                     if (user.status != "referee") {
                         user.status = "idle"
                         user.team = "none"
                     }
-                    // only track slots when the room is unlimited; 
-                    // a sized room gets its slot array from MatchStateChanged
-                    if (this.room.max_participants == null) this.room.player_slots.push(data.user_id)
+                    if (this.room.max_participants == null && !this.room.player_slots.includes(data.user_id)) {
+                        this.room.player_slots.push(data.user_id)
+                    }
+                    refreshSenderColors = true
                 } break;
                 case "UserLeft": {
-                    // fix on my stupid attempt
                     delete this.room.players[data.user_id]
                     if (this.room.max_participants == null) this.room.player_slots = this.room.player_slots.filter(x => x != data.user_id)
                 } break;
@@ -651,6 +1182,7 @@ export class EventQueue {
                         this.arr.length = 0
                         const wasActive = this.room.active
                         this.room.stopTimer(true)
+                        this.room.stopServerCountdown()
                         this.onSelfKicked?.(this.room.id, wasActive)
                         if (wasActive) this.room.hideUI()
                         return
@@ -659,19 +1191,22 @@ export class EventQueue {
                     if (this.room.max_participants == null) this.room.player_slots = this.room.player_slots.filter(x => x != data.kicked_user_id)
                 } break;
                 case "RefereeAdded": {
-                    // privilege, not presence: they may not have joined yet.
-                    // without this they get fetched cold by UserJoined as a
-                    // normal player and render as "idle" instead of "referee"
-                    const user = await this.room.GetUser(data.user_id)
+                    this.room.ref_ids.add(Number(data.user_id))
+                    const user = await this.room.GetUser(data.user_id, 'ref')
                     user.status = "referee"
+                    refreshSenderColors = true
                 } break;
                 case "RefereeRemoved": {
+                    this.room.ref_ids.delete(Number(data.user_id))
                     delete this.room.refs[data.user_id]
+                    refreshSenderColors = true
                 } break;
                 case "UserBanned": {
                     delete this.room.players[data.user_id]
                     delete this.room.refs[data.user_id]
+                    this.room.ref_ids.delete(Number(data.user_id))
                     if (this.room.max_participants == null) this.room.player_slots = this.room.player_slots.filter(x => x != data.user_id)
+                    refreshSenderColors = true
                 } break;
                 case "RoomSettingsChanged": {
                     this.room.name = data.name
@@ -684,22 +1219,18 @@ export class EventQueue {
                             this.room.known_teams[player.id] = "none"
                         }
                     }
-                    // server reports unlimited as null or 0 depending on
-                    // how the room was set up; normalize both to null
                     this.room.max_participants = data.max_participants || null
-                    // drop to unlimited: hide the padded empty slots away.
-                    // growing or shrinking a sized room is left to MatchStateChanged,
-                    // which the server always sends alongside this.
                     if (this.room.max_participants == null) this.room.player_slots = this.room.player_slots.filter(x => x != null)
+                    refreshSenderColors = true
                 } break;
                 case "MatchStateChanged": {
                     this.room.locked = data.state.locked;
                     this.room.type = data.state.type
-                    // if settings box still show stale count after resizing the room
                     if (data.state.slots) {
                         this.room.player_slots = data.state.slots
                         this.room.max_participants = data.state.slots.length
                     }
+                    refreshSenderColors = true
                 } break;
                 case "PlaylistItemAdded": {
                     if (data.playlist_item.was_played) {
@@ -731,7 +1262,9 @@ export class EventQueue {
                 case "UserStatusChanged": {
                     if (this.room.players[data.user_id] == undefined) break;
                     this.room.players[data.user_id].status = data.status
-                    if (Object.values(this.room.players).every(p => p.status == "ready" || p.status == "referee" || p.status == "spectating")) {
+                    const list = Object.values(this.room.players)
+                    const hasPlayer = list.some(p => p.status !== "referee" && p.status !== "spectating")
+                    if (hasPlayer && list.every(p => p.status == "ready" || p.status == "referee" || p.status == "spectating")) {
                         const msg = "All Players are ready"
                         this.room.addSystemMsg(msg)
                         this.room.sendNotification("ready")
@@ -742,33 +1275,47 @@ export class EventQueue {
                     this.room.players[data.user_id].mods = data.mods
                 } break;
                 case "UserStyleChanged": {
-                // yeah i continue to question your sanity
-                // if you need this for your tournament
-
-                // decordy_: bruh if someone makes cross-mode tournament,
-                // that would be f*cking sick ngl
-                } break;
+                    break;
+                }
                 case "UserTeamChanged": {
                     this.room.known_teams[data.user_id] = data.team
                     if (this.room.players[data.user_id] == undefined) break;
                     this.room.players[data.user_id].team = data.team
+                    refreshSenderColors = true
                 } break;
-                case "CountdownStarted":
-                    this.room.stopTimer();
-                    break;
-                case "CountdownStopped":
-                    break;
+                case "CountdownStarted": {
+                    const cType = data?.type ?? "match_start"
+                    if (cType === "match_start") {
+                        this.room.stopTimer()
+                    }
+                    if (data?.seconds > 0) {
+                        this.room.startServerCountdown(data.seconds, cType, data.countdown_id ?? null)
+                    }
+                    if (cType === "match_start" && this.room.status !== "Playing") {
+                        this.room.status = "Countdown"
+                    }
+                } break;
+                case "CountdownStopped": {
+                    const cType = data?.type ?? null
+                    this.room.stopServerCountdown(data?.countdown_id ?? null, { type: cType })
+                    if (this.room.status === "Countdown" && !this.room.hasServerCountdownType("match_start")) {
+                        this.room.status = "Idle"
+                    }
+                } break;
                 case "MatchStarted": {
+                    this.room.stopServerCountdown(null, { type: "match_start" })
                     this.room.status = "Playing"
                     for (const player of Object.values(this.room.players)) {
                         this.room.known_teams[player.id] = player.team
                     }
                 } break;
                 case "MatchAborted": {
+                    this.room.stopServerCountdown(null, { type: "match_start" })
                     this.room.status = "Aborted"
                     this.room.sendNotification("aborted")
                 } break;
                 case "MatchCompleted": {
+                    this.room.stopServerCountdown(null, { type: "match_start" })
                     this.room.status = "Idle"
                     this.room.sendNotification("completed")
                 } break;
@@ -778,9 +1325,11 @@ export class EventQueue {
                 } break;
                 }
                 this.room.updateMode()
-                if (this.room.active) this.room.updateUI()
+                if (this.room.active) {
+                    this.room.updateUI()
+                    if (refreshSenderColors) this.room.refreshChatSenderStyles()
+                }
             } catch (err) {
-                // one bad event shouldnt stop the rest of the queue from moving; just log it
                 console.error(`Failed to handle ${ev.name}:`, err)
             }
         }

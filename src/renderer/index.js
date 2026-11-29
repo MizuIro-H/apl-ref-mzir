@@ -1,17 +1,59 @@
-// ── Theme Toggle ────────────────────────────────────────────────────────────
+// ── Theme & Preferences ────────────────────────────────────────────────────
 
-import { User, Event, EventQueue, Room } from "./models.js"
-import { idFromUsername, osu, GetBeatmap, logEvent, MODS, confirmUI, log, showSlotsError, isUnlimited, setUnlimited, refreshRoomList, showToast, setActiveEventRoom } from "./utils.js"
-import { handleModChange, parsePlaylistMods } from "./modHandler.js";
+import { Event, EventQueue, Room } from "./models.js"
+import {
+    osu,
+    GetBeatmap,
+    logEvent,
+    MODS,
+    confirmUI,
+    log,
+    showSlotsError,
+    isUnlimited,
+    setUnlimited,
+    refreshRoomList,
+    showToast,
+    setActiveEventRoom,
+    formatChatTimestamp,
+    classifyChatAlert,
+    getChatPrefs,
+    setChatPrefs,
+    isSoundMuted,
+    setSoundMuted,
+    playNotificationSound,
+    setRoomUnread,
+    setUnreadRelayCallback,
+    UNREAD_LEVEL,
+    SOUND_MUTE_KEY,
+    CHAT_PREFS_KEY,
+    applyTabVisualState,
+    isRoomDetached,
+    setDetachedRoomIds
+} from "./utils.js"
+import { handleModChange, parsePlaylistMods } from "./modHandler.js"
+import {
+    PRESETS_STORAGE_KEY,
+    getAllModPresets,
+    addCustomModPreset,
+    removeCustomModPreset,
+    resolvePresetForMode
+} from "./presets.js"
 
 window.console.error = (...args) => {
     log.error(args.join(', '))
 }
+
+const urlParams = typeof location !== 'undefined' ? new URLSearchParams(location.search) : new URLSearchParams()
+const detachedRoomIdParam = urlParams.get('detachedRoomId')
+const DETACHED_ROOM_ID = detachedRoomIdParam != null && /^\d+$/.test(detachedRoomIdParam)
+    ? Number(detachedRoomIdParam)
+    : null
+const IS_DETACHED_WINDOW = DETACHED_ROOM_ID != null
+
 const themeToggle = document.getElementById('theme-toggle')
 
 function updateThemeIcon() {
     const isDark = document.documentElement.classList.contains('dark')
-    console.log(isDark)
     themeToggle.textContent = isDark ? '☀️' : '🌙'
 }
 
@@ -29,21 +71,87 @@ if (savedTheme === 'light') {
 }
 updateThemeIcon()
 
+// 静音开关初始化
+const soundToggle = document.getElementById('sound-toggle')
+function updateSoundIcon() {
+    if (!soundToggle) return
+    const muted = isSoundMuted()
+    soundToggle.textContent = muted ? '🔇' : '🔔'
+    soundToggle.title = muted ? 'Notification sound muted (click to unmute)' : 'Notification sound enabled (click to mute)'
+}
+soundToggle?.addEventListener('click', () => {
+    setSoundMuted(!isSoundMuted())
+    updateSoundIcon()
+})
+updateSoundIcon()
+
 document.title = document.title + ": " + window.version
 
-window.beatmaps = {}; // global cause like
-// i cant imagine that will cause problems?
+window.beatmaps = {}
 
-let rooms = {};
-let room_ids = [] // TODO: unused? moved to utils.js
-let room;
-let desiredRoomId = null;
-const pendingJoins = new Map();
-let connected = false;
+let rooms = {}
+let room
+let desiredRoomId = null
+const pendingJoins = new Map()
+const pendingDetaches = new Set()
+let connected = false
+let hasInitializedStatus = false
+let dockingInProgress = false
 
-window.api.api.GetSelf().then (x => {
-    window.me = x.data
+/**
+ * 统一房间加入入口：复用已有房间实例并去重并发 JoinRoom，防止同一连接重复 JoinRoom 被踢
+ */
+async function joinRoomOnce(id) {
+    const numId = Number(id)
+    if (!Number.isFinite(numId)) {
+        return { success: false, error: 'Invalid room ID' }
+    }
+    if (rooms[numId]) {
+        return { success: true, room: rooms[numId], reused: true }
+    }
+    if (!pendingJoins.has(numId)) {
+        const joinPromise = osu.JoinRoom(numId).then((result) => {
+            if (result?.success && result.data) {
+                const target = ensureRoomInstance(result.data)
+                return { success: true, room: target, data: result.data }
+            }
+            return { success: false, error: result?.error ?? 'JoinRoom failed' }
+        }).finally(() => {
+            pendingJoins.delete(numId)
+        })
+        pendingJoins.set(numId, joinPromise)
+    }
+    return await pendingJoins.get(numId)
+}
+
+window.api.api.GetSelf().then(x => {
+    window.me = x?.data
+    if (room?.active) {
+        room.updateOverviewUI()
+        room.refreshChatSenderStyles()
+        renderRefereesModal()
+    }
 })
+
+function reportMainOpenRooms() {
+    if (IS_DETACHED_WINDOW) return
+    window.api.windows?.ReportMainRooms?.(Object.keys(rooms).map(Number))
+}
+
+function attachEventQueue(targetRoom) {
+    targetRoom.queue = new EventQueue(targetRoom, (kickedRoomId, wasActive) => {
+        delete rooms[kickedRoomId]
+        setRoomUnread(kickedRoomId, UNREAD_LEVEL.NONE)
+        if (room?.id === kickedRoomId) room = null
+        if (desiredRoomId === kickedRoomId) desiredRoomId = null
+        reportMainOpenRooms()
+        if (IS_DETACHED_WINDOW && kickedRoomId === DETACHED_ROOM_ID) {
+            window.api.windows?.CloseDetachedWindow?.(kickedRoomId)
+            return
+        }
+        if (!wasActive) refreshRoomList()
+    })
+}
 
 function ensureRoomInstance(roomData) {
     if (rooms[roomData.room_id]) {
@@ -52,12 +160,8 @@ function ensureRoomInstance(roomData) {
     }
     const created = new Room(roomData, { autoShow: false })
     rooms[roomData.room_id] = created
-    created.queue = new EventQueue(created, (kickedRoomId, wasActive) => {
-        delete rooms[kickedRoomId]
-        if (room?.id === kickedRoomId) room = null
-        if (desiredRoomId === kickedRoomId) desiredRoomId = null
-        if (!wasActive) refreshRoomList()
-    })
+    attachEventQueue(created)
+    reportMainOpenRooms()
     return created
 }
 
@@ -69,9 +173,13 @@ function showRoom(targetRoom) {
     hideRoomCreation()
     room.showRoomActions()
     setActiveEventRoom(room.id)
+    setRoomUnread(room.id, UNREAD_LEVEL.NONE)
     room.updateUI()
     room.renderChat(true)
     renderRoomScores(room)
+    if (IS_DETACHED_WINDOW) {
+        document.title = `${room.name} (#${room.id}) - APL Ref Client`
+    }
 }
 
 function activateNewRoom(roomData) {
@@ -84,8 +192,16 @@ function removeRoomLocal(targetRoom) {
     const id = targetRoom.id
     const wasActive = room === targetRoom
     targetRoom.stopTimer(true)
+    targetRoom.stopServerCountdown()
     delete rooms[id]
+    setRoomUnread(id, UNREAD_LEVEL.NONE)
     if (desiredRoomId === id) desiredRoomId = null
+    reportMainOpenRooms()
+    if (IS_DETACHED_WINDOW && id === DETACHED_ROOM_ID) {
+        room = null
+        window.api.windows?.CloseDetachedWindow?.(id)
+        return
+    }
     if (wasActive) {
         targetRoom.hideUI()
         room = null
@@ -93,6 +209,223 @@ function removeRoomLocal(targetRoom) {
         refreshRoomList()
     }
 }
+
+// ── 窗口聚焦清未读 & 跨窗口偏好同步 ─────────────────────────────────────────
+if (typeof window.addEventListener === 'function') {
+    window.addEventListener('focus', () => {
+        if (room?.active) {
+            setRoomUnread(room.id, UNREAD_LEVEL.NONE)
+        }
+    })
+    window.addEventListener('storage', (e) => {
+        if (!e?.key || e.key === SOUND_MUTE_KEY) {
+            updateSoundIcon()
+        }
+        if (!e?.key || e.key === CHAT_PREFS_KEY) {
+            syncChatToolbarUI()
+            room?.refreshChatMetadata()
+        }
+        if (!e?.key || e.key === PRESETS_STORAGE_KEY) {
+            renderModPresets()
+        }
+        if (!e?.key || e.key === 'theme') {
+            document.documentElement.classList.toggle('dark', localStorage.getItem('theme') !== 'light')
+            updateThemeIcon()
+        }
+    })
+}
+
+// ── 独立窗口模式初始化与 Tab 拆合 ───────────────────────────────────────────
+
+async function dockCurrentRoom() {
+    if (!IS_DETACHED_WINDOW || dockingInProgress) return
+    dockingInProgress = true
+    try {
+        const target = rooms[DETACHED_ROOM_ID] ?? room
+        let snapshot = null
+        if (target) {
+            target.pauseTimersForTransfer()
+            snapshot = target.serialize()
+            delete rooms[target.id]
+            room = null
+        }
+        await window.api.windows?.DockRoom?.(DETACHED_ROOM_ID, snapshot)
+    } finally {
+        dockingInProgress = false
+    }
+}
+
+async function detachRoomById(id, bounds = null) {
+    if (IS_DETACHED_WINDOW) return
+    const numId = Number(id)
+    if (!Number.isFinite(numId) || !window.api.windows?.DetachRoom) return
+    if (isRoomDetached(numId)) {
+        await window.api.windows.FocusDetachedRoom?.(numId)
+        return
+    }
+    if (pendingDetaches.has(numId)) return
+    pendingDetaches.add(numId)
+    try {
+        if (!rooms[numId]) {
+            const joinRes = await joinRoomOnce(numId)
+            if (!joinRes?.success || !rooms[numId]) {
+                showToast(`Failed to pop out room ${numId}: ${joinRes?.error ?? 'JoinRoom failed'}`)
+                return
+            }
+        }
+        const target = rooms[numId]
+        const wasActive = room === target
+        const prevTimerEndAt = target.timer_end_at
+        const prevServerCountdowns = Array.from(target.server_countdowns.values()).map(cd => ({ ...cd }))
+        target.pauseTimersForTransfer()
+        const snapshot = target.serialize()
+        const res = await window.api.windows.DetachRoom(numId, snapshot, bounds)
+        if (!res?.success) {
+            // 拆出失败时恢复定时器，避免丢失
+            if (prevTimerEndAt && prevTimerEndAt > Date.now()) {
+                target.startTimer(Math.ceil((prevTimerEndAt - Date.now()) / 1000), { announceStart: false, endAt: prevTimerEndAt })
+            }
+            for (const cd of prevServerCountdowns) {
+                if (cd.endAt > Date.now()) {
+                    target.startServerCountdown((cd.endAt - Date.now()) / 1000, cd.type, cd.id, cd.endAt)
+                }
+            }
+            showToast(`Failed to pop out room ${numId}: ${res?.error ?? 'Unknown error'}`)
+            return
+        }
+        delete rooms[numId]
+        if (desiredRoomId === numId) desiredRoomId = null
+        reportMainOpenRooms()
+        if (wasActive) {
+            const remainingRooms = Object.values(rooms)
+            if (remainingRooms.length > 0) {
+                showRoom(remainingRooms[0])
+            } else {
+                target.hideUI()
+                room = null
+            }
+        }
+    } finally {
+        pendingDetaches.delete(numId)
+    }
+}
+
+document.getElementById('dock-room-btn')?.addEventListener('click', () => {
+    dockCurrentRoom()
+})
+
+if (IS_DETACHED_WINDOW) {
+    setUnreadRelayCallback((rid, lvl) => {
+        window.api.windows?.ReportRoomUnread?.(rid, lvl)
+    })
+    document.getElementById('dock-room-btn')?.classList.remove('hidden')
+    document.getElementById('home-button')?.classList.add('hidden')
+    document.getElementById('tabs')?.classList.add('hidden')
+    document.getElementById('room-setup')?.classList.add('hidden')
+    window.api.windows?.onRequestDockRoom?.(() => {
+        dockCurrentRoom()
+    })
+    ;(async () => {
+        const res = await window.api.windows?.ConsumeDetachedSnapshot?.(DETACHED_ROOM_ID)
+        const snapshot = res?.success ? res.data : null
+        if (snapshot) {
+            const restored = Room.fromSnapshot(snapshot, { autoShow: false })
+            rooms[restored.id] = restored
+            attachEventQueue(restored)
+            showRoom(restored)
+        } else if (window.api.windows?.ForceRefreshAllRooms) {
+            const refreshRes = await window.api.windows.ForceRefreshAllRooms(DETACHED_ROOM_ID)
+            const roomResult = refreshRes?.data?.roomResult
+            if (roomResult?.success && roomResult.data) {
+                activateNewRoom(roomResult.data)
+            } else {
+                showToast(`Failed to load room ${DETACHED_ROOM_ID}`)
+            }
+        }
+    })()
+} else {
+    window.api.windows?.GetDetachedRooms?.().then(res => {
+        if (res?.success && Array.isArray(res.data)) {
+            setDetachedRoomIds(res.data)
+        }
+    })
+    window.api.windows?.onDetachedRoomsChanged?.((ids) => {
+        setDetachedRoomIds(ids)
+    })
+    window.api.windows?.onRoomUnreadChanged?.(({ roomId, level }) => {
+        setRoomUnread(roomId, level, { exact: true, skipRelay: true })
+    })
+    window.api.windows?.onRoomReattached?.(async ({ roomId, snapshot }) => {
+        if (snapshot) {
+            const restored = Room.fromSnapshot(snapshot, { autoShow: false })
+            rooms[restored.id] = restored
+            attachEventQueue(restored)
+            reportMainOpenRooms()
+            showRoom(restored)
+        } else if (rooms[roomId]) {
+            showRoom(rooms[roomId])
+        } else if (window.api.windows?.ForceRefreshAllRooms) {
+            const refreshRes = await window.api.windows.ForceRefreshAllRooms(roomId)
+            const roomResult = refreshRes?.data?.roomResult
+            if (roomResult?.success && roomResult.data) {
+                activateNewRoom(roomResult.data)
+            }
+        }
+    })
+    window.api.windows?.onRefreshRoomList?.(() => {
+        refreshRoomList()
+    })
+}
+
+window.api.windows?.onRoomSynced?.(async ({ roomId, success, data, error }) => {
+    const target = rooms[roomId]
+    if (!target) return
+    if (success && data) {
+        target.syncFromJoinResponse(data)
+        if (target.last_completed_playlist_id != null) {
+            await addScore(roomId, target.last_completed_playlist_id, { allowRetry: false })
+        }
+    } else {
+        target.addSystemMsg(`Failed to rejoin room after reconnect: ${error ?? 'Unknown error'}`)
+        showToast(`Room ${roomId} failed to rejoin`)
+    }
+})
+
+// ── 启动版本更新提示条（仅主窗口）───────────────────────────────────────────
+
+let pendingUpdateUrl = null
+
+function showUpdateBanner(info) {
+    if (IS_DETACHED_WINDOW || !info?.hasUpdate || !info.releaseUrl) return
+    const banner = document.getElementById('update-banner')
+    const textEl = document.getElementById('update-banner-text')
+    if (!banner || !textEl) return
+    pendingUpdateUrl = info.releaseUrl
+    textEl.textContent = `New version ${info.latestVersion} available (current: v${window.version})`
+    banner.classList.remove('hidden')
+}
+
+document.getElementById('update-banner-download')?.addEventListener('click', async () => {
+    if (!pendingUpdateUrl) return
+    await window.api.updater?.OpenReleasePage?.(pendingUpdateUrl)
+})
+
+document.getElementById('update-banner-dismiss')?.addEventListener('click', () => {
+    document.getElementById('update-banner')?.classList.add('hidden')
+})
+
+if (!IS_DETACHED_WINDOW) {
+    window.api.updater?.onUpdateAvailable?.((info) => {
+        showUpdateBanner(info)
+    })
+    window.api.updater?.GetUpdateInfo?.().then(res => {
+        if (res?.success && res.data?.hasUpdate) {
+            showUpdateBanner(res.data)
+        }
+    })
+}
+
+// ── 复制房间链接 & 强制刷新 ─────────────────────────────────────────────────
 
 document.getElementById('room-badge').addEventListener('click', () => {
     if (!room) return
@@ -115,9 +448,21 @@ document.getElementById('refresh-room-btn').addEventListener('click', async () =
     btn.textContent = 'Refreshing…'
     manualRefreshing = true
     try {
-        // Reconnect SignalR first so the server cleanly leaves existing room
-        // associations before rejoining (re-calling JoinRoom on an active
-        // connection throws UserAlreadyInRoomException and unsubscribes the ref).
+        if (window.api.windows?.ForceRefreshAllRooms) {
+            const res = await window.api.windows.ForceRefreshAllRooms(target.id)
+            if (!res?.success) {
+                showToast(`Refresh failed: ${res?.error ?? "Reconnect failed"}`)
+                return
+            }
+            const roomResult = res.data?.roomResult
+            if (roomResult && !roomResult.success) {
+                showToast(`Refresh failed: ${roomResult.error ?? "Failed to rejoin room"}`)
+                return
+            }
+            showToast("Room refreshed!")
+            return
+        }
+        // 单窗口回退（及单测环境）
         const reconnectRes = await window.api.Reconnect()
         if (!reconnectRes?.success) {
             showToast(`Refresh failed: ${reconnectRes?.error ?? "Reconnect failed"}`)
@@ -137,27 +482,19 @@ document.getElementById('refresh-room-btn').addEventListener('click', async () =
 })
 
 function switchRoom(id) {
+    if (isRoomDetached(id)) {
+        window.api.windows?.FocusDetachedRoom?.(id)
+        return
+    }
     desiredRoomId = id
     if (rooms[id] == undefined) {
-        if (!pendingJoins.has(id)) {
-            const joinPromise = osu.JoinRoom(id).then((result) => {
-                if (result.success && result.data) {
-                    const target = ensureRoomInstance(result.data)
-                    if (desiredRoomId === id) {
-                        showRoom(target)
-                        let tab = document.getElementById("tabs").querySelector(`[data-room_id="${id}"]`)
-                        tab?.querySelector("#notification")?.classList.add("hidden")
-                    }
-                }
-            }).finally(() => {
-                pendingJoins.delete(id)
-            })
-            pendingJoins.set(id, joinPromise)
-        }
+        joinRoomOnce(id).then((res) => {
+            if (res.success && res.room && desiredRoomId === id && !isRoomDetached(id)) {
+                showRoom(res.room)
+            }
+        })
     } else {
         showRoom(rooms[id])
-        let tab = document.getElementById("tabs").querySelector(`[data-room_id="${id}"]`)
-        tab?.querySelector("#notification")?.classList.add("hidden")
     }
 }
 
@@ -168,33 +505,32 @@ async function ircStyleUsername(str, targetRoom = room) { // old mode is #145735
     return (await targetRoom.GetUser(str, true)).id
 }
 
-// TODO: double check that these all update the UI (or will call a UI update)
 async function cmdRunner(room_id, cmd, ...args) {
     const targetRoom = rooms[room_id] ?? room
     if (!targetRoom) return false
     const needs_resp = ["invite"]
-    const map = { 
-        "name": () => {return osu.ChangeRoomSettings(room_id, {name: args.join(' ')})},
-        "invite": async () => {return osu.InvitePlayer(room_id, await ircStyleUsername(args[0], targetRoom))},
-        "lock": () => {return osu.SetLockState(room_id, {locked: true})},
-        "unlock": () => {return osu.SetLockState(room_id, {locked: false})},
+    const map = {
+        "name": () => { return osu.ChangeRoomSettings(room_id, { name: args.join(' ') }) },
+        "invite": async () => { return osu.InvitePlayer(room_id, await ircStyleUsername(args[0], targetRoom)) },
+        "lock": () => { return osu.SetLockState(room_id, { locked: true }) },
+        "unlock": () => { return osu.SetLockState(room_id, { locked: false }) },
         "size": () => {
             const size = slotLimitArg(parseInt(args[0]), targetRoom)
-            if (size === undefined) return {success: true}
-            return osu.ChangeRoomSettings(room_id, {max_participants: size})
+            if (size === undefined) return { success: true }
+            return osu.ChangeRoomSettings(room_id, { max_participants: size })
         },
         "set": () => {
-            let size = args[2] ?? args[1] // scoremode doesn't exist yet bleh
+            let size = args[2] ?? args[1]
             if (size) {
                 size = slotLimitArg(parseInt(size), targetRoom)
-                if (size === undefined) return {success: true}
+                if (size === undefined) return { success: true }
             }
-            return osu.ChangeRoomSettings(room_id, {type: args[0] == 0 ? "head_to_head" : "team_versus", max_participants: size})
+            return osu.ChangeRoomSettings(room_id, { type: args[0] == 0 ? "head_to_head" : "team_versus", max_participants: size })
         },
-        "start": () => {return osu.StartMatch(room_id, {countdown: parseInt(args[0])})},
-        "abort": () => {return osu.AbortMatch(room_id)},
-        "team": async () => {return osu.MoveUser(room_id, {user_id: await ircStyleUsername(args[0], targetRoom), team: args[1]})},
-        "move": async () => {return osu.MoveUser(room_id, {user_id: await ircStyleUsername(args[0], targetRoom), slot: parseInt(args[1])-1})},
+        "start": () => { return osu.StartMatch(room_id, { countdown: parseInt(args[0]) }) },
+        "abort": () => { return osu.AbortMatch(room_id) },
+        "team": async () => { return osu.MoveUser(room_id, { user_id: await ircStyleUsername(args[0], targetRoom), team: args[1] }) },
+        "move": async () => { return osu.MoveUser(room_id, { user_id: await ircStyleUsername(args[0], targetRoom), slot: parseInt(args[1]) - 1 }) },
         "map": () => {
             const parsedRuleset = parseInt(args[1], 10)
             return osu.EditCurrentPlaylistItem(room_id, {
@@ -203,34 +539,37 @@ async function cmdRunner(room_id, cmd, ...args) {
             })
         },
         "mods": () => {
-            let mods = handleModChange(args, targetRoom.mode);
+            let mods = handleModChange(args, targetRoom.mode)
             console.log(mods.data)
             if (mods.success) return osu.EditCurrentPlaylistItem(room_id, mods.data)
-            return mods; // otherwise failed
+            return mods
         },
         "allowed_mods": () => {
             let mods = args[0].split("+")
-            // this is TECHNICALLY not up to spec of lazer tournament
-            // but god damnit if stable refs cant have their muscle memory what is even the point
             if (mods.length == 1 && args.length >= 2) mods = args
-            
-            mods = mods.map(x => {return {acronym: x.toUpperCase()}});
-            return osu.EditCurrentPlaylistItem(room_id, {allowed_mods: mods});
-
-        }, // CUSTOM COMMAND
-        "timer": () => {
-            targetRoom.startTimer(parseInt(args[0]));
+            mods = mods.map(x => ({ acronym: x.toUpperCase() }))
+            return osu.EditCurrentPlaylistItem(room_id, { allowed_mods: mods })
         },
-        "aborttimer": () => { // TODO for this and the button, dont make it erroneously osu.StopMatchCountdown
+        "timer": () => {
+            targetRoom.startTimer(parseInt(args[0]))
+        },
+        "aborttimer": () => {
             osu.StopMatchCountdown(room_id)
             targetRoom.stopTimer()
         },
-        "kick": async () => {return osu.KickPlayer(room_id, await ircStyleUsername(args[0], targetRoom))},
-        "ban": async () => {return osu.BanUser(room_id, await ircStyleUsername(args[0], targetRoom))},
-        "password": () => {return osu.ChangeRoomSettings(room_id, {password: args[0]})},
-        "addref": async () => {return osu.AddReferee(room_id, await ircStyleUsername(args[0], targetRoom))}, // technically needs to be tested
-        "removeref": async () => {return osu.RemoveReferee(room_id, await ircStyleUsername(args[0], targetRoom))},
-        "listrefs": () => {return targetRoom.addSystemMsg("Unimplemented")}, // need custom logic
+        "kick": async () => { return osu.KickPlayer(room_id, await ircStyleUsername(args[0], targetRoom)) },
+        "ban": async () => { return osu.BanUser(room_id, await ircStyleUsername(args[0], targetRoom)) },
+        "password": () => { return osu.ChangeRoomSettings(room_id, { password: args[0] }) },
+        "addref": async () => { return osu.AddReferee(room_id, await ircStyleUsername(args[0], targetRoom)) },
+        "removeref": async () => { return osu.RemoveReferee(room_id, await ircStyleUsername(args[0], targetRoom)) },
+        "listrefs": () => {
+            const list = targetRoom.getRefereesList()
+            if (list.length === 0) {
+                return targetRoom.addSystemMsg("No referees recorded in this room.")
+            }
+            const formatted = list.map(r => `${r.username} (#${r.id})${r.isSelf ? " [You]" : ""}`).join(", ")
+            return targetRoom.addSystemMsg(`Referees (${list.length}): ${formatted}`)
+        },
         "close": async () => {
             const res = await osu.CloseRoom(targetRoom.id)
             if (res.success) {
@@ -239,13 +578,12 @@ async function cmdRunner(room_id, cmd, ...args) {
             return res
         },
         "help": () => {
-            // TODO: add explainations for subcommands
             return targetRoom.addSystemMsg(Object.keys(map).join(', '))
         },
     }
     if (!map[cmd]) {
         targetRoom.addSystemMsg(`Invalid command: ${cmd}`)
-        return false;
+        return false
     }
     let suc = await map[cmd]()
     if (suc != undefined) {
@@ -256,6 +594,205 @@ async function cmdRunner(room_id, cmd, ...args) {
         }
     }
 }
+
+// ── 聊天工具栏按钮与导出日志 ───────────────────────────────────────────────
+
+function syncChatToolbarUI() {
+    const prefs = getChatPrefs()
+    const autoBtn = document.getElementById('chat-autoscroll-btn')
+    if (autoBtn) {
+        autoBtn.classList.toggle('chat-toolbar-active', prefs.autoScroll)
+    }
+    const tsBtn = document.getElementById('chat-timestamps-btn')
+    if (tsBtn) {
+        tsBtn.classList.toggle('chat-toolbar-active', prefs.showTimestamps)
+    }
+    const utcBtn = document.getElementById('chat-utc-btn')
+    if (utcBtn) {
+        utcBtn.textContent = prefs.useUTC ? 'UTC' : 'Local'
+        utcBtn.classList.toggle('chat-toolbar-active', prefs.useUTC)
+    }
+}
+
+async function saveCurrentChatLog() {
+    if (!room) return
+    const { useUTC } = getChatPrefs()
+    const content = room.msg_history.map(x => {
+        const ts = formatChatTimestamp(x.timestamp, useUTC)
+        return `[${ts}] ${x.type == "chat" ? x.data[1] : "System"}: ${x.type == "chat" ? x.data[0] : x.data}`
+    }).join('\n')
+    const res = await window.api.api.SaveDialog(
+        "Save Chat Logs",
+        `apl_ref mp_${room.id}.txt`,
+        content
+    )
+    if (res?.success && !res.data?.cancelled) {
+        showToast("Chat log saved!")
+    } else if (res && !res.success) {
+        showToast(`Failed to save chat log: ${res.error ?? 'Unknown error'}`)
+    }
+}
+
+document.getElementById('chat-autoscroll-btn')?.addEventListener('click', () => {
+    const next = setChatPrefs({ autoScroll: !getChatPrefs().autoScroll })
+    syncChatToolbarUI()
+    if (next.autoScroll) {
+        const chatbox = document.getElementById('chat-messages')
+        if (chatbox) chatbox.scrollTop = chatbox.scrollHeight
+    }
+})
+
+document.getElementById('chat-timestamps-btn')?.addEventListener('click', () => {
+    setChatPrefs({ showTimestamps: !getChatPrefs().showTimestamps })
+    syncChatToolbarUI()
+    room?.refreshChatMetadata()
+})
+
+document.getElementById('chat-utc-btn')?.addEventListener('click', () => {
+    setChatPrefs({ useUTC: !getChatPrefs().useUTC })
+    syncChatToolbarUI()
+    room?.refreshChatMetadata()
+})
+
+document.getElementById('chat-savelog-btn')?.addEventListener('click', () => {
+    saveCurrentChatLog()
+})
+
+syncChatToolbarUI()
+
+// ── Mod 快捷预设渲染与交互 ─────────────────────────────────────────────────
+
+async function applyPresetToCurrentMap(preset) {
+    if (!room) return
+    const curItem = Object.values(room.playlistItems).find(y => y.order == 0)
+    const mode = curItem?.ruleset_id ?? room.mode ?? 0
+    const resolved = resolvePresetForMode(preset, mode)
+    if (!resolved.success) {
+        showToast(`Preset error: ${resolved.error}`)
+        return
+    }
+    const res = await osu.EditCurrentPlaylistItem(room.id, {
+        required_mods: resolved.data.required_mods,
+        allowed_mods: resolved.data.allowed_mods,
+        freestyle: resolved.data.freestyle
+    })
+    if (res?.success) {
+        showToast(`Applied preset: ${preset.name}`)
+    } else {
+        showToast(`Failed to apply preset: ${res?.error ?? 'Unknown error'}`)
+    }
+}
+
+function fillModalFromPreset(preset, reqInputId, allowInputId, freestyleInputId) {
+    const reqEl = document.getElementById(reqInputId)
+    const allowEl = document.getElementById(allowInputId)
+    const fsEl = document.getElementById(freestyleInputId)
+    if (reqEl) reqEl.value = preset.required ?? ''
+    if (allowEl) allowEl.value = preset.allowed ?? ''
+    if (fsEl) fsEl.checked = Boolean(preset.freestyle)
+}
+
+function renderModPresets() {
+    const presets = getAllModPresets()
+
+    const bar = document.getElementById('mod-presets-bar')
+    if (bar) {
+        bar.innerHTML = ''
+        for (const preset of presets) {
+            const btn = document.createElement('button')
+            btn.type = 'button'
+            btn.className = 'mod-preset-chip'
+            btn.dataset.preset_id = preset.id
+            const descParts = []
+            if (preset.required) descParts.push(`Req: ${preset.required}`)
+            if (preset.allowed) descParts.push(`Allow: ${preset.allowed}`)
+            if (preset.freestyle) descParts.push('Freestyle')
+            btn.title = descParts.length > 0 ? descParts.join(' | ') : 'No Mod'
+
+            const label = document.createElement('span')
+            label.textContent = preset.name
+            btn.appendChild(label)
+
+            btn.addEventListener('click', () => applyPresetToCurrentMap(preset))
+
+            if (!preset.builtin) {
+                const del = document.createElement('span')
+                del.className = 'preset-delete-btn ml-0.5 text-red-500 hover:text-red-400 font-bold'
+                del.textContent = '×'
+                del.title = 'Delete custom preset'
+                del.addEventListener('click', (e) => {
+                    e.stopPropagation()
+                    removeCustomModPreset(preset.id)
+                    renderModPresets()
+                })
+                btn.appendChild(del)
+            }
+            bar.appendChild(btn)
+        }
+    }
+
+    const modalTargets = [
+        ['add-modal-presets', 'popup-required-mods', 'popup-allowed-mods', 'popup-freestyle'],
+        ['edit-modal-presets', 'popup-edit-required-mods', 'popup-edit-allowed-mods', 'popup-edit-freestyle']
+    ]
+    for (const [containerId, reqId, allowId, fsId] of modalTargets) {
+        const container = document.getElementById(containerId)
+        if (!container) continue
+        container.innerHTML = ''
+        for (const preset of presets) {
+            const btn = document.createElement('button')
+            btn.type = 'button'
+            btn.className = 'mod-preset-chip'
+            btn.textContent = preset.name
+            btn.addEventListener('click', () => fillModalFromPreset(preset, reqId, allowId, fsId))
+            container.appendChild(btn)
+        }
+    }
+}
+
+document.getElementById('toggle-custom-preset-btn')?.addEventListener('click', () => {
+    document.getElementById('custom-preset-form')?.classList.toggle('hidden')
+})
+
+document.getElementById('custom-preset-cancel')?.addEventListener('click', () => {
+    document.getElementById('custom-preset-form')?.classList.add('hidden')
+})
+
+document.getElementById('custom-preset-save')?.addEventListener('click', () => {
+    const nameEl = document.getElementById('custom-preset-name')
+    const reqEl = document.getElementById('custom-preset-required')
+    const allowEl = document.getElementById('custom-preset-allowed')
+    const fsEl = document.getElementById('custom-preset-freestyle')
+    const name = nameEl?.value?.trim() ?? ''
+    const required = reqEl?.value?.trim() ?? ''
+    const allowed = allowEl?.value?.trim() ?? ''
+    const freestyle = Boolean(fsEl?.checked)
+
+    if (!name) {
+        showToast('Please enter a preset label.')
+        return
+    }
+    const mode = room?.mode ?? 0
+    const validation = resolvePresetForMode({ required, allowed, freestyle }, mode)
+    if (!validation.success) {
+        showToast(`Invalid preset mods: ${validation.error}`)
+        return
+    }
+    const added = addCustomModPreset({ name, required, allowed, freestyle })
+    if (!added.success) {
+        showToast(added.error)
+        return
+    }
+    if (nameEl) nameEl.value = ''
+    if (reqEl) reqEl.value = ''
+    if (allowEl) allowEl.value = ''
+    if (fsEl) fsEl.checked = false
+    document.getElementById('custom-preset-form')?.classList.add('hidden')
+    renderModPresets()
+    showToast(`Saved preset: ${name}`)
+})
+
+renderModPresets()
 
 // ── UI helpers ──────────────────────────────────────────────────────────────
 
@@ -284,40 +821,36 @@ document.getElementById('settings-trigger').addEventListener('click', (e) => {
 })
 
 document.addEventListener('click', (e) => {
-    // hide settings
     const dropdown = document.getElementById('settings-dropdown')
     const trigger = document.getElementById('settings-trigger')
     if (!dropdown.contains(e.target) && !trigger.contains(e.target)) {
         hideSettingsDropdown()
     }
-    // hide playlist modal
     const addPlaylistModal = document.getElementById('add-playlist-modal')
     let modalContent = addPlaylistModal.querySelector(".modal-content")
     const addPlaylistTrigger = document.getElementById('add-playlist-btn')
     if (!modalContent.contains(e.target) && !addPlaylistTrigger.contains(e.target)) {
         addPlaylistModal.classList.remove('visible')
     }
-    // edit playlist modal
     const editPlaylistModal = document.getElementById('edit-playlist-modal')
     modalContent = editPlaylistModal.querySelector(".modal-content")
-    //const editPlaylistTrigger = document.getElementById('edit-playlist-btn')
     const editPlaylistTriggers = document.querySelectorAll('.edit-playlist-btn')
     if (Object.values(editPlaylistTriggers) && !modalContent.contains(e.target) && !Object.values(editPlaylistTriggers).some((x) => x.contains(e.target))) {
         editPlaylistModal.classList.remove('visible')
     }
 
-    // hide invite player
     const invitePlayerModal = document.getElementById('invite-player-modal')
     modalContent = invitePlayerModal.querySelector(".modal-content")
     const invitePlayerTrigger = document.getElementById('invite-player-btn')
     if (invitePlayerTrigger && !modalContent.contains(e.target) && !invitePlayerTrigger.contains(e.target)) {
         invitePlayerModal.classList.remove('visible')
     }
-    // hide invite ref
     const inviteRefModal = document.getElementById('invite-ref-modal')
     modalContent = inviteRefModal.querySelector(".modal-content")
     const inviteRefTrigger = document.getElementById('add-referee')
-    if (inviteRefTrigger && !modalContent.contains(e.target) && !inviteRefTrigger.contains(e.target)) {
+    const confirmModal = document.getElementById('confirm-modal')
+    const inConfirm = confirmModal && confirmModal.contains(e.target)
+    if (inviteRefTrigger && !inConfirm && !modalContent.contains(e.target) && !inviteRefTrigger.contains(e.target)) {
         inviteRefModal.classList.remove('visible')
     }
 })
@@ -328,13 +861,11 @@ document.addEventListener('click', (e) => {
 let objs = Object.entries(window.api.on)
 for (const cmd of objs) {
     cmd[1](info => {
-        // ok so dont log it first since logEvent deletes room_id off the event so
-        // save it before logging because we need it later
         const room_id = info?.room_id
-        
+
         logEvent(cmd[0], info)
         if (cmd[0] === "RefereeInvited") {
-            refreshRoomList()
+            if (!IS_DETACHED_WINDOW) refreshRoomList()
             if (room_id != null) {
                 showToast(`Invited to referee room ${room_id}`)
             }
@@ -361,9 +892,9 @@ function hideRoomCreation() {
     document.getElementById('room-setup').classList.add('hidden')
 }
 
-function debugMode() { // this is kinda useless now but wtvs
+function debugMode() {
     document.getElementById('room-setup').classList.remove('hidden')
-    document.getElementById('refresh-room-list').classlist.remove('hidden')
+    document.getElementById('refresh-room-list').classList.remove('hidden')
     const ping = document.getElementById("debug-menu")
     ping.classList.add('visible')
     document.getElementById('navbar-room-controls').classList.add('visible')
@@ -377,13 +908,13 @@ function formatPP(pp) {
 
 function addSoloScore(username, score, pp = null) {
     const template = document.getElementById("player-score")
-    const clone = template.content.cloneNode(true);
-    
+    const clone = template.content.cloneNode(true)
+
     clone.querySelector('.score-player-name').textContent = username
     clone.querySelector('.score-player-score').textContent = Number(score).toLocaleString()
     const ppEl = clone.querySelector('.score-player-pp')
     if (ppEl) ppEl.textContent = formatPP(pp)
-    
+
     document.querySelector(".score-players-solo").appendChild(clone)
 }
 
@@ -391,8 +922,8 @@ function addTeamSoloScore(username, score, team, pp = null) {
     const x = team == "red" ? 0 : 1
     const team_div = document.querySelectorAll(".score")[x].querySelector('.score-players')
     const template = document.getElementById("player-score")
-    const clone = template.content.cloneNode(true);
-    
+    const clone = template.content.cloneNode(true)
+
     clone.querySelector('.score-player-name').textContent = username
     clone.querySelector('.score-player-score').textContent = Number(score).toLocaleString()
     const ppEl = clone.querySelector('.score-player-pp')
@@ -415,7 +946,7 @@ function scoreMode(head_to_head) {
 
 function removeAllScores() {
     document.querySelector(".score-players-solo").innerHTML = ""
-    const team_div = document.querySelectorAll(".score");
+    const team_div = document.querySelectorAll(".score")
     for (const team of team_div) {
         team.querySelector('.score-players').innerHTML = ""
         team.querySelector('.score-team-total').textContent = ""
@@ -495,7 +1026,7 @@ async function addScore(room_id, playlist_id, {
                 }
             }, 2000)
         }
-        return;
+        return
     }
 
     const sortedScores = [...scores.scores].sort((a, b) => (b.total_score ?? 0) - (a.total_score ?? 0))
@@ -553,7 +1084,6 @@ async function addScore(room_id, playlist_id, {
 }
 
 function int(id) { return parseInt(document.getElementById(id).value, 10) }
-// womp womp f*ck you servermultiplayerroom for your [2, 16]
 const MIN_SLOTS = 2
 const MAX_SLOTS = 16
 function slotsError(n) {
@@ -574,26 +1104,104 @@ function str(id) { return document.getElementById(id).value.trim() }
 
 // Go back to Home Menu
 document.getElementById('home-button').addEventListener('click', async () => {
+    if (IS_DETACHED_WINDOW) return
     desiredRoomId = null
     if (room != undefined) {
-        room.hideUI();
-        room = undefined;
+        room.hideUI()
+        room = undefined
     }
 })
-
 
 // Refresh Room List
 document.getElementById('refresh-room-list').addEventListener('click', refreshRoomList)
 
-// tab list
+// Tab 列表（支持分级未读、点击拆出、Pointer 拖离 Tab 栏拆出独立窗口，按 Esc 取消不拆窗）
 function addTab(room_id) {
     const template = document.getElementById("tab-template")
-    const clone = template.content.cloneNode(true);
-    clone.firstElementChild.dataset.room_id = room_id
-    clone.querySelector(".tab-label").textContent = room_id
-    clone.querySelectorAll('*')[0].addEventListener('click', () => {
+    const clone = template.content.cloneNode(true)
+    const tabEl = clone.firstElementChild
+    tabEl.dataset.room_id = room_id
+    tabEl.querySelector(".tab-label").textContent = room_id
+
+    let suppressNextClick = false
+    tabEl.addEventListener('click', () => {
+        if (suppressNextClick) {
+            suppressNextClick = false
+            return
+        }
         switchRoom(room_id)
     })
+
+    const detachBtn = tabEl.querySelector(".tab-detach-btn")
+    if (detachBtn) {
+        detachBtn.addEventListener('click', (e) => {
+            e.stopPropagation()
+            detachRoomById(room_id)
+        })
+    }
+
+    tabEl.addEventListener('pointerdown', (e) => {
+        if (IS_DETACHED_WINDOW || e.button !== 0) return
+        if (detachBtn && (e.target === detachBtn || detachBtn.contains?.(e.target))) return
+        const startX = e.clientX
+        const startY = e.clientY
+        let dragging = false
+
+        const cleanup = () => {
+            tabEl.classList.remove('tab-dragging')
+            window.removeEventListener?.('pointermove', onMove)
+            window.removeEventListener?.('pointerup', onUp)
+            window.removeEventListener?.('pointercancel', onCancel)
+            window.removeEventListener?.('keydown', onKeyDown)
+        }
+
+        const onMove = (ev) => {
+            if (!dragging && Math.hypot((ev.clientX ?? startX) - startX, (ev.clientY ?? startY) - startY) > 8) {
+                dragging = true
+                tabEl.classList.add('tab-dragging')
+            }
+        }
+
+        const armClickSuppression = () => {
+            suppressNextClick = true
+            setTimeout(() => { suppressNextClick = false }, 0)
+        }
+
+        const onCancel = () => {
+            if (dragging) armClickSuppression()
+            cleanup()
+        }
+
+        const onKeyDown = (ev) => {
+            if (ev.key === 'Escape') {
+                onCancel()
+            }
+        }
+
+        const onUp = (ev) => {
+            const wasDragging = dragging
+            cleanup()
+            if (!wasDragging) return
+            armClickSuppression()
+            const tabsEl = document.getElementById('tabs')
+            const rect = typeof tabsEl?.getBoundingClientRect === 'function'
+                ? tabsEl.getBoundingClientRect()
+                : { top: 0, bottom: 56 }
+            const w = typeof window.innerWidth === 'number' ? window.innerWidth : 1600
+            const outsideTabBar = (typeof ev.clientY === 'number' && (ev.clientY > rect.bottom + 24 || ev.clientY < rect.top - 24))
+                || (typeof ev.clientX === 'number' && (ev.clientX < 0 || ev.clientX > w))
+            if (outsideTabBar) {
+                detachRoomById(room_id, { x: ev.screenX, y: ev.screenY })
+            }
+        }
+
+        window.addEventListener?.('pointermove', onMove)
+        window.addEventListener?.('pointerup', onUp)
+        window.addEventListener?.('pointercancel', onCancel)
+        window.addEventListener?.('keydown', onKeyDown)
+    })
+
+    applyTabVisualState(tabEl, room_id)
     document.getElementById("tabs").appendChild(clone)
 }
 
@@ -663,7 +1271,7 @@ document.getElementById('add-playlist-confirm').addEventListener('click', async 
 })
 
 // edit playlist
-const editPlaylistModal = document.getElementById('edit-playlist-modal');
+const editPlaylistModal = document.getElementById('edit-playlist-modal')
 document.getElementById('edit-playlist-cancel').addEventListener('click', () => {
     editPlaylistModal.classList.remove('visible')
 })
@@ -713,7 +1321,6 @@ document.getElementById('edit-playlist-confirm').addEventListener('click', async
     document.getElementById('popup-edit-freestyle').checked = false
 })
 
-
 // Expand / Collapse Event Log
 const expandEventsBtn = document.getElementById("expand-events")
 expandEventsBtn.addEventListener('click', () => {
@@ -737,7 +1344,7 @@ document.getElementById('invite-player-confirm').addEventListener('click', async
     const username = str('popup-invite-username')
     let user_id = int('popup-invite-userid')
     if (username) {
-        const user = (await window.api.api.GetUser(username)).data;
+        const user = (await window.api.api.GetUser(username)).data
         console.log("wow,", user)
         user_id = user.id
     }
@@ -748,37 +1355,100 @@ document.getElementById('invite-player-confirm').addEventListener('click', async
     setResult('invite-player-result', result)
     document.getElementById('popup-invite-username').value = ""
     document.getElementById('popup-invite-userid').value = ""
-
-    // we probably want to invite a lot at once
-    // invitePlayerModal.classList.remove('visible')
-
-    
 })
+
 const toggleLockBtn = document.getElementById('toggle-lock-btn')
 toggleLockBtn.addEventListener('click', async () => {
     const unlocked = toggleLockBtn.textContent == "Unlocked"
-    const result = await osu.SetLockState(room.id, {"locked": unlocked});
-    console.log(unlocked)
-    ///if (result.success) {
-    ///    toggleLockBtn.textContent = (!unlocked) ? "Unlocked" : "Locked";
-    ///}
+    await osu.SetLockState(room.id, { "locked": unlocked })
 })
 
-document.getElementById('popup-invite-username').addEventListener('keydown', (event) => { // clicks when press enter
+document.getElementById('popup-invite-username').addEventListener('keydown', (event) => {
     if (event.key === 'Enter') {
         document.getElementById('invite-player-confirm').click()
     }
 })
-document.getElementById('popup-invite-userid').addEventListener('keydown', (event) => { // clicks when press enter
+document.getElementById('popup-invite-userid').addEventListener('keydown', (event) => {
     if (event.key === 'Enter') {
         document.getElementById('invite-player-confirm').click()
     }
 })
 
+// ── Referees 管理弹窗（列表展示 + 移除 + 新增）───────────────────────────────
 
 const inviteRefModal = document.getElementById('invite-ref-modal')
 
+function renderRefereesModal() {
+    const listEl = document.getElementById('referee-list')
+    if (!listEl) return
+    if (!room) {
+        listEl.innerHTML = '<div class="text-xs text-gray-500 italic">No active room.</div>'
+        return
+    }
+    const refs = room.getRefereesList()
+    listEl.innerHTML = ''
+    if (refs.length === 0) {
+        const empty = document.createElement('div')
+        empty.className = 'text-xs text-gray-500 italic'
+        empty.textContent = 'No referees listed.'
+        listEl.appendChild(empty)
+        return
+    }
+    for (const ref of refs) {
+        const row = document.createElement('div')
+        row.className = 'referee-row flex items-center justify-between gap-2 px-2 py-1 rounded bg-white dark:bg-gray-800'
+        row.dataset.user_id = ref.id
+
+        const info = document.createElement('span')
+        info.className = 'truncate'
+        info.textContent = `${ref.username} (#${ref.id})`
+        row.appendChild(info)
+
+        if (ref.isSelf) {
+            const badge = document.createElement('span')
+            badge.className = 'text-xs px-1.5 py-0.5 rounded bg-purple-600 text-white shrink-0'
+            badge.textContent = 'You'
+            row.appendChild(badge)
+        } else {
+            const rmBtn = document.createElement('button')
+            rmBtn.type = 'button'
+            rmBtn.className = 'remove-ref-btn text-xs px-2 py-0.5 rounded bg-red-600 hover:bg-red-700 text-white cursor-pointer shrink-0'
+            rmBtn.textContent = 'Remove'
+            rmBtn.addEventListener('click', async () => {
+                const targetRoom = room
+                if (!targetRoom) return
+                const confirmed = await confirmUI(
+                    'Remove Referee',
+                    `Remove referee privileges from ${ref.username} (#${ref.id})?`
+                )
+                if (!confirmed) return
+                const res = await osu.RemoveReferee(targetRoom.id, ref.id)
+                setResult('invite-ref-result', res)
+                if (res?.success) {
+                    targetRoom.ref_ids.delete(ref.id)
+                    delete targetRoom.refs[ref.id]
+                    targetRoom.updateOverviewUI()
+                    renderRefereesModal()
+                }
+            })
+            row.appendChild(rmBtn)
+        }
+        listEl.appendChild(row)
+    }
+}
+window.refreshRefereesModal = () => {
+    if (inviteRefModal.classList.contains('visible')) {
+        renderRefereesModal()
+    }
+}
+
 document.getElementById('add-referee').addEventListener('click', () => {
+    const resEl = document.getElementById('invite-ref-result')
+    if (resEl) {
+        resEl.textContent = ''
+        resEl.className = 'result-msg'
+    }
+    renderRefereesModal()
     inviteRefModal.classList.add('visible')
 })
 document.getElementById('invite-ref-cancel').addEventListener('click', () => {
@@ -786,19 +1456,30 @@ document.getElementById('invite-ref-cancel').addEventListener('click', () => {
 })
 
 document.getElementById('invite-ref-confirm').addEventListener('click', async () => {
+    if (!room) return
     const username = str('ref-invite-username')
     let user_id = int('ref-invite-userid')
     if (username) {
-        const user = (await window.api.api.GetUser(username)).data;
-        user_id = user.id
+        const user = (await window.api.api.GetUser(username)).data
+        user_id = user?.id
+    }
+    if (!Number.isFinite(user_id)) {
+        setResult('invite-ref-result', { success: false, error: 'Enter a valid username or user ID.' })
+        return
     }
     const result = await osu.AddReferee(room.id, user_id)
-    //console.log(result)
     setResult('invite-ref-result', result)
-
-    inviteRefModal.classList.remove('visible')
+    if (result?.success) {
+        document.getElementById('ref-invite-username').value = ''
+        document.getElementById('ref-invite-userid').value = ''
+        room.ref_ids.add(Number(user_id))
+        room.GetUser(user_id, 'ref').then(() => {
+            room?.updateOverviewUI()
+            renderRefereesModal()
+        })
+        renderRefereesModal()
+    }
 })
-
 
 // ── Connection status ──────────────────────────────────────────────────────
 const statusDot = document.getElementById('status-dot')
@@ -829,18 +1510,19 @@ async function rejoinOpenRooms() {
     }
 }
 
-async function updateStatus(reconnected = false) {
+async function updateStatus(reconnected = false, handledByMain = false) {
     const status = await window.api.GetConnectionStatus()
     let is_connected = status.data ? status.data.connected : false
+    const isInitialSync = !hasInitializedStatus
+    hasInitializedStatus = true
     const justConnected = is_connected && !connected
-    connected = is_connected;
+    connected = is_connected
     statusDot.classList.toggle('connected', connected)
     statusText.textContent = connected ? 'Connected' : 'Disconnected'
     if (justConnected || (is_connected && reconnected)) {
-        console.log(is_connected, connected, status)
         if (!manualRefreshing) {
-            refreshRoomList()
-            if (reconnected || (justConnected && Object.keys(rooms).length > 0)) {
+            if (!IS_DETACHED_WINDOW) refreshRoomList()
+            if (!IS_DETACHED_WINDOW && !handledByMain && (reconnected || (!isInitialSync && justConnected && Object.keys(rooms).length > 0))) {
                 await rejoinOpenRooms()
             }
         }
@@ -872,9 +1554,14 @@ document.getElementById('make-room-btn').addEventListener('click', async () => {
 
 document.getElementById('join-room-btn').addEventListener('click', async () => {
     const roomId = int('join-room-id')
-    const result = await osu.JoinRoom(roomId)
-    if (result.success) {
-        activateNewRoom(result.data)
+    if (isRoomDetached(roomId)) {
+        window.api.windows?.FocusDetachedRoom?.(roomId)
+        return
+    }
+    desiredRoomId = roomId
+    const res = await joinRoomOnce(roomId)
+    if (res.success && res.room) {
+        showRoom(res.room)
         refreshRoomList()
     }
 })
@@ -884,10 +1571,8 @@ document.getElementById('change-settings-btn').addEventListener('click', async (
     const settings = {}
     const name = str('settings-name')
     const password = str('settings-password')
-    settings.type = document.getElementsByName("match_type")[0].checked ? "head_to_head" : "team_versus";
+    settings.type = document.getElementsByName("match_type")[0].checked ? "head_to_head" : "team_versus"
     settings.queue_mode = Array.from(document.getElementsByName("queue_mode")).findIndex(cb => cb.checked)
-    // unlimited sends 0, a filled box sends that size, an empty box sends
-    // nothing at all so the room keeps the limit it already has
     if (isUnlimited('settings-unlimited')) {
         showSlotsError('settings-slots-error', null)
         settings.max_participants = 0
@@ -915,12 +1600,13 @@ const timer_times = [120, 90, 60]
 const start_times = [10, 5, 0]
 for (let t of timer_times) {
     document.getElementById(`timer-${t}`).addEventListener('click', async () => {
-        room.startTimer(t);
+        room?.startTimer(t)
     })
 }
 
 for (let t of start_times) {
     document.getElementById(`start-${t}`).addEventListener('click', async () => {
+        if (!room) return
         await osu.StartMatch(room.id, {
             'countdown': t
         })
@@ -928,11 +1614,11 @@ for (let t of start_times) {
 }
 
 document.getElementById('stop-countdown-btn').addEventListener('click', async () => {
-    room.stopTimer();
+    room?.stopTimer()
 })
 
 document.getElementById('abort-match-btn').addEventListener('click', async () => {
-    console.log(room.status)
+    if (!room) return
     if (room.status == "Playing") {
         await osu.AbortMatch(room.id)
     } else {
@@ -964,7 +1650,7 @@ document.getElementById('chat-send-btn').addEventListener('click', async () => {
     if (!text) return
     if (commandHandler(text)) {
         input.value = ''
-        return;
+        return
     }
     const targetRoom = room
     if (targetRoom?.chat_channel_id) {
@@ -980,7 +1666,7 @@ document.getElementById('chat-send-btn').addEventListener('click', async () => {
     }
 })
 
-document.getElementById('chat-input').addEventListener('keydown', (event) => { // clicks when press enter
+document.getElementById('chat-input').addEventListener('keydown', (event) => {
     if (event.key === 'Enter') {
         document.getElementById('chat-send-btn').click()
     }
@@ -996,70 +1682,74 @@ document.getElementById('ping-btn').addEventListener('click', async () => {
 function commandHandler(message) {
     const commands = {
         "/roll": (max) => {
-            osu.Roll(room.id, {max: parseInt(max)})
-            console.log(room.id)
+            osu.Roll(room.id, { max: parseInt(max) })
         },
         "/savelog": () => {
-            window.api.api.SaveDialog(
-                "Save Chat Logs",
-                `apl_ref mp_${room.id}.txt`,
-                room.msg_history.map(
-                    x => `[${x.timestamp}] ${x.type == "chat" ? x.data[1] : "System"}: ${x.type == "chat" ? x.data[0] : x.data}`
-                ).join('\n')
-            )
+            saveCurrentChatLog()
         },
         "!mp": (args) => {
             cmdRunner(room.id, args.shift(), ...args)
         }
     }
-    commands["!roll"] = commands["/roll"] // same as bancho
+    commands["!roll"] = commands["/roll"]
     let cmd = message.trim().split(' ')
     if (commands[cmd[0]] != undefined) {
-        commands[cmd.shift()](cmd);
-        return true;
+        commands[cmd.shift()](cmd)
+        return true
     }
-    return false;
+    return false
 }
 
 // ── Event listeners ────────────────────────────────────────────────────────
 window.api.on.MatchCompleted(info => {
-    if (info?.room_id == null) return
+    if (info?.room_id == null || !rooms[info.room_id]) return
     addScore(info.room_id, info.playlist_item_id)
 })
 
 window.api.api.onChatMessage(async buffer => {
-    // need this for debugging because i suspect the problems are caused *before* making a room
     log.info("Chat Event:" + buffer)
-    if (Object.keys(rooms).length === 0) return;
+    if (Object.keys(rooms).length === 0) return
     const data = JSON.parse(buffer)
     if (data.event != "chat.message.new") {
         log.info("Not message:" + JSON.stringify(data))
-        return;
-    };
+        return
+    }
     const messages = data.data.messages
     for (const msg of messages) {
         let r = Object.values(rooms).find(x => x.chat_channel_id == msg.channel_id)
         if (r != undefined) {
-            console.log(msg.sender_id, msg.content)
             let user = (await r.GetUser(msg.sender_id)).user
-            r.addChatMsg(msg.content, user.username, user.avatar_url, msg.timestamp, msg.message_id)
+            r.addChatMsg(msg.content, user.username, user.avatar_url, msg.timestamp, msg.message_id, msg.sender_id)
+            const isSelf = window.me?.id != null && Number(msg.sender_id) === Number(window.me.id)
+            if (!isSelf) {
+                const alertLevel = classifyChatAlert(msg.content, window.me?.username)
+                const isVisible = r.active && (typeof document.hasFocus !== "function" || document.hasFocus())
+                if (!isVisible) {
+                    setRoomUnread(r.id, alertLevel)
+                }
+                if (alertLevel === UNREAD_LEVEL.ALERT) {
+                    playNotificationSound()
+                }
+            }
         }
     }
 })
 
 window.api.onConnectionUpdate(payload => {
     const isReconnected = typeof payload === 'object' && payload !== null ? Boolean(payload.reconnected) : false
-    updateStatus(isReconnected)
+    const handledByMain = typeof payload === 'object' && payload !== null ? Boolean(payload.handledByMain) : false
+    updateStatus(isReconnected, handledByMain)
 })
 
 // just for personal use of testing
 window.osu = osu
 window.debugMode = () => debugMode()
-window.ircStyleUsername = (str) => {return ircStyleUsername(str)}
-window.MODS = () => {return MODS};
-window.room = () => {return room}
-window.rooms = () => {return rooms}
-window.switchRoom = (id) => {switchRoom(id)}
-window.addTab = (id) => {addTab(id)}
+window.ircStyleUsername = (str) => ircStyleUsername(str)
+window.MODS = () => MODS
+window.room = () => room
+window.rooms = () => rooms
+window.switchRoom = (id) => switchRoom(id)
+window.addTab = (id) => addTab(id)
+window.detachRoomById = (id, bounds) => detachRoomById(id, bounds)
 window.log = log
-window.sendNotification = (room, type) => {room.sendNotification(room, type)}
+window.sendNotification = (r, type) => r.sendNotification(type)

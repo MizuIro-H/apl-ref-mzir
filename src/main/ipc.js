@@ -1,4 +1,4 @@
-const { ipcMain, dialog } = require('electron')
+const { ipcMain, dialog, shell } = require('electron')
 const { WebSocket } = require('ws')
 const fs = require('fs')
 const { CMDS_SET } = require('../referee/commands')
@@ -6,6 +6,7 @@ const { EVENTS } = require('../referee/events')
 const { version } = require('../../package.json')
 const { getLogger } = require("@logtape/logtape")
 const { enrichScoresWithPP } = require('./pp')
+const { isSafeReleaseUrl } = require('./updater')
 const IS_PROD = process.env.DEV_SERVER == null
 const  OSU_SERVER = IS_PROD ? "osu.ppy.sh" : "dev.ppy.sh"
 
@@ -55,11 +56,20 @@ function createQueryHandler(getRefereeClient, queryFn) {
     }
 }
 
-function setupIpcHandlers(getRefereeClient) {
+function setupIpcHandlers(getRefereeClient, { windowControls = null, updateControls = null } = {}) {
     ipcMain.handle('get-api-data', async () => {
         return [CMDS_SET, EVENTS, version]
     })
     CMDS_SET.forEach(cmd => {
+        if (cmd === 'JoinRoom') {
+            ipcMain.handle('JoinRoom', createHandler(getRefereeClient, async (client, roomId) => {
+                if (windowControls?.joinRoomDeduped) {
+                    return await windowControls.joinRoomDeduped(roomId)
+                }
+                return await client.JoinRoom(roomId)
+            }))
+            return
+        }
         ipcMain.handle(cmd, genericHandler(getRefereeClient, cmd));
     })
     ipcMain.handle('Log', createQueryHandler(getRefereeClient, (client, type, text) => {
@@ -68,8 +78,9 @@ function setupIpcHandlers(getRefereeClient) {
     }))
     ipcMain.handle('SaveDialog', createQueryHandler(getRefereeClient, (client, title, filename, data) => {
         const file = dialog.showSaveDialogSync({title:title, defaultPath: filename})
-        if (file == '') throw new Error("Cancelled")
-        return fs.writeFileSync(file, data, 'utf8', {flag: 'wx'})
+        if (!file) return { cancelled: true }
+        fs.writeFileSync(file, data, { encoding: 'utf8', flag: 'w' })
+        return { saved: true, path: file }
     }))
     ipcMain.handle('GetUser', createQueryHandler(getRefereeClient, (client, user_id) => {
         const accessToken = client.accessToken;
@@ -182,6 +193,60 @@ function setupIpcHandlers(getRefereeClient) {
 
     ipcMain.handle('Reconnect', createHandler(getRefereeClient, async (client) => {
         return await client.reconnect()
+    }))
+
+    // 多窗口 Tab 拆分与统一重连协调 IPC
+    ipcMain.handle('DetachRoom', createQueryHandler(getRefereeClient, (client, roomId, snapshot, bounds) => {
+        if (!windowControls) throw new Error('Window manager not initialized')
+        return windowControls.detachRoom(roomId, snapshot, bounds)
+    }))
+    ipcMain.handle('ConsumeDetachedSnapshot', createQueryHandler(getRefereeClient, (client, roomId) => {
+        if (!windowControls) return null
+        return windowControls.consumeDetachedSnapshot(roomId)
+    }))
+    ipcMain.handle('DockRoom', createQueryHandler(getRefereeClient, (client, roomId, snapshot) => {
+        if (!windowControls) throw new Error('Window manager not initialized')
+        return windowControls.dockRoom(roomId, snapshot)
+    }))
+    ipcMain.handle('FocusDetachedRoom', createQueryHandler(getRefereeClient, (client, roomId) => {
+        if (!windowControls) return { focused: false }
+        return windowControls.focusDetachedRoom(roomId)
+    }))
+    ipcMain.handle('CloseDetachedWindow', createQueryHandler(getRefereeClient, (client, roomId) => {
+        if (!windowControls) return { closed: false }
+        return windowControls.closeDetachedWindow(roomId)
+    }))
+    ipcMain.handle('GetDetachedRooms', createQueryHandler(getRefereeClient, () => {
+        if (!windowControls) return []
+        return windowControls.getDetachedRooms()
+    }))
+    ipcMain.handle('ReportMainRooms', createQueryHandler(getRefereeClient, (client, roomIds) => {
+        if (!windowControls) return { ok: false }
+        windowControls.reportMainRooms(roomIds)
+        return { ok: true }
+    }))
+    ipcMain.handle('ReportRoomUnread', createQueryHandler(getRefereeClient, (client, roomId, level) => {
+        if (!windowControls) return { ok: false }
+        windowControls.reportRoomUnread(roomId, level)
+        return { ok: true }
+    }))
+    ipcMain.handle('ForceRefreshAllRooms', createHandler(getRefereeClient, async (client, requestingRoomId = null) => {
+        if (!windowControls) {
+            return await client.reconnect()
+        }
+        return await windowControls.forceRefreshAllRooms(requestingRoomId)
+    }))
+
+    // 启动版本更新检查 IPC
+    ipcMain.handle('GetUpdateInfo', createQueryHandler(getRefereeClient, () => {
+        return updateControls?.getLatestUpdateInfo?.() ?? null
+    }))
+    ipcMain.handle('OpenReleasePage', createQueryHandler(getRefereeClient, async (client, url) => {
+        if (!isSafeReleaseUrl(url)) {
+            throw new Error('Blocked untrusted release URL')
+        }
+        await shell.openExternal(url)
+        return { opened: true }
     }))
 
 }

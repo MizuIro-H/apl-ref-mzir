@@ -5,9 +5,18 @@ modes.forEach(x => log[x] = (text) => {
     console.log(x + ":", text)
 })
 
+export const UNREAD_LEVEL = Object.freeze({
+    NONE: 0,
+    MESSAGE: 1,
+    ALERT: 2
+})
+
+export const SOUND_MUTE_KEY = "apl_ref_sound_muted"
+export const CHAT_PREFS_KEY = "apl_ref_chat_prefs_v1"
+
 export function idFromUsername(username, arr, refs) {
     arr = Object.assign({}, arr, refs)
-    let user = Object.keys(arr).find(key => arr[key].user.username == username)
+    let user = Object.keys(arr).find(key => arr[key]?.user?.username == username)
     if (user != undefined) {
         return user;
     } else {
@@ -23,6 +32,187 @@ export async function GetBeatmap(beatmap_id) {
     return map.data
 }
 
+/**
+ * 格式化聊天时间戳（支持本地时间与 UTC+0）
+ */
+export function formatChatTimestamp(rawTimestamp, useUTC = false) {
+    const date = new Date(rawTimestamp)
+    if (Number.isNaN(date.getTime())) return String(rawTimestamp ?? "")
+    if (useUTC) {
+        const hh = String(date.getUTCHours()).padStart(2, "0")
+        const mm = String(date.getUTCMinutes()).padStart(2, "0")
+        const ss = String(date.getUTCSeconds()).padStart(2, "0")
+        return `${hh}:${mm}:${ss} UTC`
+    }
+    return date.toLocaleTimeString()
+}
+
+/**
+ * 格式化倒计时剩余秒数为 MM:SS
+ */
+export function formatCountdown(totalSeconds) {
+    const clamped = Math.max(0, Math.ceil(Number(totalSeconds) || 0))
+    const mins = Math.floor(clamped / 60)
+    const secs = clamped % 60
+    return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`
+}
+
+/**
+ * 判断聊天内容是否触发高优先级裁判提醒（提及自己用户名或 ref/referee 关键词）
+ */
+export function classifyChatAlert(content, selfUsername = "") {
+    const text = String(content ?? "")
+    if (!text) return UNREAD_LEVEL.MESSAGE
+    const trimmedUser = String(selfUsername ?? "").trim()
+    if (trimmedUser && text.toLowerCase().includes(trimmedUser.toLowerCase())) {
+        return UNREAD_LEVEL.ALERT
+    }
+    if (/\b(?:ref|referee)\b/i.test(text)) {
+        return UNREAD_LEVEL.ALERT
+    }
+    return UNREAD_LEVEL.MESSAGE
+}
+
+// ── 聊天偏好设置（实时读取 localStorage，避免多窗口相互覆盖）────────────────
+
+function loadChatPrefs() {
+    const defaults = { showTimestamps: true, useUTC: false, autoScroll: true }
+    try {
+        const raw = localStorage.getItem(CHAT_PREFS_KEY)
+        if (!raw) return defaults
+        const parsed = JSON.parse(raw)
+        return {
+            showTimestamps: parsed?.showTimestamps !== false,
+            useUTC: Boolean(parsed?.useUTC),
+            autoScroll: parsed?.autoScroll !== false
+        }
+    } catch {
+        return defaults
+    }
+}
+
+export function getChatPrefs() {
+    return loadChatPrefs()
+}
+
+export function setChatPrefs(partial) {
+    const next = { ...loadChatPrefs(), ...partial }
+    try {
+        localStorage.setItem(CHAT_PREFS_KEY, JSON.stringify(next))
+    } catch {
+        // 忽略存储异常
+    }
+    return next
+}
+
+// ── 提示音控制（静音持久化 + 500ms 节流）─────────────────────────────────────
+
+let lastSoundPlayedAt = 0
+
+export function isSoundMuted() {
+    try {
+        return localStorage.getItem(SOUND_MUTE_KEY) === "true"
+    } catch {
+        return false
+    }
+}
+
+export function setSoundMuted(muted) {
+    try {
+        localStorage.setItem(SOUND_MUTE_KEY, muted ? "true" : "false")
+    } catch {
+        // 忽略存储异常
+    }
+    return Boolean(muted)
+}
+
+export function playNotificationSound(throttleMs = 500) {
+    if (isSoundMuted()) return false
+    const now = Date.now()
+    if (now - lastSoundPlayedAt < throttleMs) return false
+    lastSoundPlayedAt = now
+    try {
+        const effect = new Audio("sfx/osu-notification.wav")
+        effect.volume = 0.5
+        effect.play()
+        return true
+    } catch {
+        return false
+    }
+}
+
+// ── Tab 未读分级与独立窗口状态管理 ──────────────────────────────────────────
+
+const roomUnreadLevels = new Map()
+const detachedRoomIds = new Set()
+
+export function getRoomUnread(roomId) {
+    return roomUnreadLevels.get(Number(roomId)) ?? UNREAD_LEVEL.NONE
+}
+
+export function applyTabVisualState(tabEl, roomId) {
+    if (!tabEl) return
+    const id = Number(roomId)
+    const level = getRoomUnread(id)
+    const dot = tabEl.querySelector("#notification")
+    if (dot) {
+        dot.classList.toggle("hidden", level === UNREAD_LEVEL.NONE)
+        dot.classList.toggle("bg-sky-400", level === UNREAD_LEVEL.MESSAGE)
+        dot.classList.toggle("bg-yellow-400", level === UNREAD_LEVEL.ALERT)
+        dot.classList.toggle("ring-2", level === UNREAD_LEVEL.ALERT)
+        dot.classList.toggle("ring-red-500", level === UNREAD_LEVEL.ALERT)
+    }
+    const isDetached = detachedRoomIds.has(id)
+    tabEl.classList.toggle("tab-detached", isDetached)
+    const detachBtn = tabEl.querySelector(".tab-detach-btn")
+    if (detachBtn) {
+        detachBtn.textContent = isDetached ? "↗" : "⧉"
+        detachBtn.title = isDetached ? "Focus detached window" : "Pop out to window"
+    }
+}
+
+let unreadRelayCallback = null
+
+export function setUnreadRelayCallback(cb) {
+    unreadRelayCallback = typeof cb === "function" ? cb : null
+}
+
+export function setRoomUnread(roomId, level, { exact = false, skipRelay = false } = {}) {
+    const id = Number(roomId)
+    if (!Number.isFinite(id)) return
+    const current = getRoomUnread(id)
+    const next = (exact || level === UNREAD_LEVEL.NONE) ? level : Math.max(current, level)
+    if (next === UNREAD_LEVEL.NONE) {
+        roomUnreadLevels.delete(id)
+    } else {
+        roomUnreadLevels.set(id, next)
+    }
+    const tab = document.getElementById("tabs")?.querySelector(`[data-room_id="${id}"]`)
+    applyTabVisualState(tab, id)
+    if (!skipRelay && unreadRelayCallback) {
+        unreadRelayCallback(id, next)
+    }
+}
+
+export function isRoomDetached(roomId) {
+    return detachedRoomIds.has(Number(roomId))
+}
+
+export function setDetachedRoomIds(ids) {
+    detachedRoomIds.clear()
+    for (const raw of ids ?? []) {
+        const id = Number(raw)
+        if (Number.isFinite(id)) detachedRoomIds.add(id)
+    }
+    const tabsEl = document.getElementById("tabs")
+    if (!tabsEl) return
+    for (const tab of tabsEl.querySelectorAll(".tab-item")) {
+        const id = Number(tab.dataset?.room_id)
+        if (Number.isFinite(id)) applyTabVisualState(tab, id)
+    }
+}
+
+// ── 按房间分桶的 Events 日志（支持跨窗序列化移交）─────────────────────────────
 
 const eventBuckets = new Map();
 const MAX_EVENTS_PER_BUCKET = 200;
@@ -43,6 +233,55 @@ function getVisibleEvents(activeRoomId) {
     const globalEvents = eventBuckets.get(null) ?? [];
     const roomEvents = eventBuckets.get(activeRoomId) ?? [];
     return [...globalEvents, ...roomEvents].sort((a, b) => b.seq - a.seq);
+}
+
+function buildEventEntryNode(titleText, lines) {
+    const entry = document.createElement('div')
+    entry.className = 'event-entry'
+    const time = document.createElement('div')
+    time.textContent = titleText
+    const logData = document.createElement('div')
+    if (lines.length === 1 && !lines[0].isPair) {
+        logData.textContent = lines[0].text
+    } else {
+        for (const item of lines) {
+            const x = document.createElement('div')
+            x.textContent = item.text
+            logData.append(x)
+        }
+    }
+    entry.append(time)
+    entry.append(logData)
+    return entry
+}
+
+export function exportRoomEvents(roomId) {
+    const bucket = eventBuckets.get(Number(roomId)) ?? []
+    return bucket.map(item => ({
+        titleText: item.titleText,
+        lines: item.lines
+    }))
+}
+
+export function importRoomEvents(roomId, records) {
+    const id = Number(roomId)
+    if (!Number.isFinite(id) || !Array.isArray(records) || records.length === 0) return
+    // records 为最新在前，按从旧到新依次插入以保持序列号顺序
+    const bucket = []
+    for (let i = records.length - 1; i >= 0; i--) {
+        const rec = records[i]
+        const titleText = String(rec?.titleText ?? "")
+        const lines = Array.isArray(rec?.lines) ? rec.lines : []
+        const entry = buildEventEntryNode(titleText, lines)
+        bucket.unshift({ seq: ++eventSeq, roomId: id, titleText, lines, entry })
+    }
+    if (bucket.length > MAX_EVENTS_PER_BUCKET) {
+        bucket.length = MAX_EVENTS_PER_BUCKET
+    }
+    eventBuckets.set(id, bucket)
+    if (activeEventRoomId === id) {
+        setActiveEventRoom(id)
+    }
 }
 
 export function setActiveEventRoom(roomId) {
@@ -74,12 +313,9 @@ export async function logEvent(name, data, explicitRoomId = null) {
         }
     }
     console.log(name, data)
-    const entry = document.createElement('div')
-    entry.className = 'event-entry'
-    const time = document.createElement('div');
-    time.textContent = name + ': [' + new Date().toLocaleTimeString() + ']'
+    let titleText = name + ': [' + new Date().toLocaleTimeString() + ']'
     if (isRes) {
-        time.textContent += data.success ? " Succeeded" : " Failed"
+        titleText += data.success ? " Succeeded" : " Failed"
         data = data.success ? data.data : data.error
     } else {
         if (data && typeof data === 'object' && !keep_room_id.includes(name)) {
@@ -87,19 +323,19 @@ export async function logEvent(name, data, explicitRoomId = null) {
             delete data.room_id // avoid mutating shared event payload
         }
     }
-    const logData = document.createElement('div');
-    if (data == null) {data = ''}
+    if (data == null) { data = '' }
+    const lines = []
     if (typeof data == 'string') {
-        logData.textContent = data
+        lines.push({ text: data, isPair: false })
     } else {
-        for(const [key, value] of Object.entries(data)) {
-            const x = document.createElement('div');
-            x.textContent = key + ": " + (typeof value == 'string' ? value : JSON.stringify(value, null, ' '))
-            logData.append(x)
+        for (const [key, value] of Object.entries(data)) {
+            lines.push({
+                text: key + ": " + (typeof value == 'string' ? value : JSON.stringify(value, null, ' ')),
+                isPair: true
+            })
         }
     }
-    entry.append(time)
-    entry.append(logData)
+    const entry = buildEventEntryNode(titleText, lines)
     if (!ignore_event.includes(name)) {
         const bucketKey = roomId ?? null;
         let bucket = eventBuckets.get(bucketKey);
@@ -107,7 +343,7 @@ export async function logEvent(name, data, explicitRoomId = null) {
             bucket = [];
             eventBuckets.set(bucketKey, bucket);
         }
-        bucket.unshift({ seq: ++eventSeq, roomId: bucketKey, entry });
+        bucket.unshift({ seq: ++eventSeq, roomId: bucketKey, titleText, lines, entry });
         if (bucket.length > MAX_EVENTS_PER_BUCKET) {
             bucket.pop();
         }
@@ -151,8 +387,10 @@ export function confirmUI(title, body) {
 
 export async function refreshRoomList() {
     const rooms_data = await osu.ListRooms()
-    let room_ids = rooms_data.data.room_ids
-    document.getElementById("tabs").innerHTML = ""
+    let room_ids = rooms_data?.data?.room_ids ?? []
+    const tabsEl = document.getElementById("tabs")
+    if (!tabsEl) return
+    tabsEl.innerHTML = ""
     for (let id of room_ids) {
         window.addTab(id) // exposed in index.js
     }

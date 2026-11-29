@@ -14,7 +14,7 @@
 
     <!-- Left Sidebar -->
     <div id="room-sidebar" class="scrollbar-hover bg-gray-200 dark:bg-gray-800 text-gray-800 dark:text-gray-200 flex flex-col">
-      <div class="sidebar-section grow overflow-y-auto scrollbar-hover"> 
+      <div class="sidebar-section grow overflow-y-auto scrollbar-hover">
         <h3 class="sidebar-title">
           Players
           <button id="invite-player-btn" class="leading-none py-0.5 px-3 ml-2 rounded bg-blue-500 text-white border-none cursor-pointer hover:bg-blue-600">+</button>
@@ -30,8 +30,8 @@
                 <label class="text-md text-gray-900 dark:text-gray-200">Timer</label>
                 <div class="grid grid-cols-5">
                     <button id="timer-120" class="rounded-l border-r-2 border-sky-500 dark:border-blue-600 bg-sky-400 hover:bg-sky-500 dark:bg-blue-800 dark:hover:bg-blue-900 text-white py-1.5 text-sm">120s</button>
-                    <button id="timer-90" class="border-r-2 border-sky-500 dark:border-blue-600 bg-sky-400 hover:bg-sky-500 dark:bg-blue-800 dark:hover:bg-blue-900 text-white py-1 text-sm">90s</button>
-                    <button id="timer-60" class="border-r-2 border-sky-500 dark:border-blue-600 bg-sky-400 hover:bg-sky-500 dark:bg-blue-800 dark:hover:bg-blue-900 text-white py-1 text-sm">60s</button>
+                    <button id="timer-90" class="border-r-2 border-sky-500 dark:border-blue-600 bg-sky-400 hover:bg-sky-500 dark:bg-blue-800 dark:hover:bg-blue-900 text-white py-1.5 text-sm">90s</button>
+                    <button id="timer-60" class="border-r-2 border-sky-500 dark:border-blue-600 bg-sky-400 hover:bg-sky-500 dark:bg-blue-800 dark:hover:bg-blue-900 text-white py-1.5 text-sm">60s</button>
                     <button id="stop-countdown-btn" class="col-span-2 rounded-r bg-sky-600 hover:bg-sky-700 dark:bg-blue-400 dark:hover:bg-blue-600 text-white py-1 text-sm">Cancel Timer</button>
                 </div>
             </div>
@@ -39,8 +39,8 @@
                 <label class="text-md text-gray-900 dark:text-gray-200">Start</label>
                 <div class="grid grid-cols-5">
                     <button id="start-10" class="rounded-l border-r-2 border-sky-500 dark:border-blue-600 bg-sky-400 hover:bg-sky-500 dark:bg-blue-800 dark:hover:bg-blue-900 text-white py-1.5 text-sm">10s</button>
-                    <button id="start-5" class="border-r-2 border-sky-500 dark:border-blue-600 bg-sky-400 hover:bg-sky-500 dark:bg-blue-800 dark:hover:bg-blue-900 text-white py-1 text-sm">5s</button>
-                    <button id="start-0" class="border-r-2 border-sky-500 dark:border-blue-600 bg-sky-400 hover:bg-sky-500 dark:bg-blue-800 dark:hover:bg-blue-900 text-white py-1 text-sm">Now</button>
+                    <button id="start-5" class="border-r-2 border-sky-500 dark:border-blue-600 bg-sky-400 hover:bg-sky-500 dark:bg-blue-800 dark:hover:bg-blue-900 text-white py-1.5 text-sm">5s</button>
+                    <button id="start-0" class="border-r-2 border-sky-500 dark:border-blue-600 bg-sky-400 hover:bg-sky-500 dark:bg-blue-800 dark:hover:bg-blue-900 text-white py-1.5 text-sm">Now</button>
                     <button id="abort-match-btn" class="col-span-2 rounded-r bg-rose-500 hover:bg-rose-600 dark:bg-rose-600 dark:hover:bg-rose-700 text-white py-1 text-sm">Cancel Start</button>
                 </div>
             </div>
@@ -51,10 +51,30 @@
     <!-- Rightbar -->
     <div id="room-rightbar" class="fixed top-14 right-0 w-[var(--rightbar-width)] h-[calc(100vh-56px)] grid grid-rows-[5fr_5fr_2fr] transition-[grid-template-rows] duration-300 bg-gray-200 dark:bg-gray-800 text-gray-800 dark:text-gray-200 border-l border-gray-200">
       <div class="sidebar-section min-h-0 overflow-y-auto scrollbar-hover">
-        <h3 class="sidebar-title">
-          Map Queue
-          <button id="add-playlist-btn" class="leading-none py-0.5 px-3 ml-2 rounded bg-blue-500 text-white border-none cursor-pointer hover:bg-blue-600">+</button>
+        <h3 class="sidebar-title flex items-center justify-between">
+          <span>
+            Map Queue
+            <button id="add-playlist-btn" class="leading-none py-0.5 px-3 ml-2 rounded bg-blue-500 text-white border-none cursor-pointer hover:bg-blue-600">+</button>
+          </span>
+          <button id="toggle-custom-preset-btn" type="button" title="Save custom mod preset" class="text-xs normal-case font-normal px-2 py-0.5 rounded bg-black/10 hover:bg-black/20 dark:bg-white/10 dark:hover:bg-white/20 cursor-pointer">+ Preset</button>
         </h3>
+        <div id="mod-presets-bar" class="flex flex-wrap gap-1 mb-2"></div>
+        <div id="custom-preset-form" class="hidden mb-3 p-2.5 rounded bg-gray-100 dark:bg-gray-700/80 border border-gray-300 dark:border-gray-600 text-xs space-y-2">
+          <div class="font-semibold text-gray-700 dark:text-gray-200">New Mod Preset</div>
+          <input id="custom-preset-name" type="text" placeholder="Label (e.g. DT1.2, TB)" class="w-full border border-gray-300 dark:border-gray-600 rounded px-2 py-1 bg-white dark:bg-gray-800 text-gray-800 dark:text-gray-100" />
+          <input id="custom-preset-required" type="text" placeholder="Required Mods (e.g. NF DT[1.2])" class="w-full border border-gray-300 dark:border-gray-600 rounded px-2 py-1 bg-white dark:bg-gray-800 text-gray-800 dark:text-gray-100" />
+          <input id="custom-preset-allowed" type="text" placeholder="Allowed Mods (e.g. FM or HD HR EZ)" class="w-full border border-gray-300 dark:border-gray-600 rounded px-2 py-1 bg-white dark:bg-gray-800 text-gray-800 dark:text-gray-100" />
+          <div class="flex items-center justify-between">
+            <label class="flex items-center gap-1.5 text-gray-700 dark:text-gray-300">
+              <input id="custom-preset-freestyle" type="checkbox" class="rounded" />
+              Freestyle
+            </label>
+            <div class="flex gap-1.5">
+              <button id="custom-preset-cancel" type="button" class="px-2 py-1 rounded bg-gray-300 dark:bg-gray-600 hover:bg-gray-400 dark:hover:bg-gray-500 text-gray-800 dark:text-gray-100 cursor-pointer">Cancel</button>
+              <button id="custom-preset-save" type="button" class="px-2 py-1 rounded bg-blue-600 hover:bg-blue-700 text-white cursor-pointer">Save</button>
+            </div>
+          </div>
+        </div>
         <div id="playlist-items" class="playlist-items"></div>
       </div>
       <div class="p-4 min-h-0 overflow-y-auto scrollbar-hover border-t border-gray-300 dark:border-gray-700">
@@ -83,23 +103,26 @@
         </div>
       </div>
     </div>
+
     <!-- Navbar -->
-    <div id="toast" class="hidden fixed top-10 left-4 px-4 py-2 rounded shadow-lg bg-gray-800 text-white"></div>       
+    <div id="toast" class="hidden fixed top-10 left-4 px-4 py-2 rounded shadow-lg bg-gray-800 text-white"></div>
     <div id="navbar" class="bg-pink-600">
-      <h5 id="room-name"  class="text-base font-normal whitespace-nowrap m-0">apl!ref</h5>
+      <h5 id="room-name" class="text-base font-normal whitespace-nowrap m-0">apl!ref</h5>
       <div id="room-badge" class="room-badge cursor-pointer bg-pink-800 hover:bg-pink-900">
         Copy Room link
       </div>
-      <div id="add-referee" class="text-white bg-green-600 hover:bg-green-700 rounded px-3 py-1 text-sm cursor-pointer border-0 h-8 whitespace-nowrap flex items-center">Add Referee</div>
-      <div id="tabs" class="flex self-stretch"></div>
+      <div id="add-referee" class="text-white bg-green-600 hover:bg-green-700 rounded px-3 py-1 text-sm cursor-pointer border-0 h-8 whitespace-nowrap flex items-center">Referees</div>
+      <div id="tabs" class="flex self-stretch overflow-x-auto"></div>
       <div class="navbar-spacer"></div>
       <div id="navbar-room-controls">
+        <button id="dock-room-btn" type="button" class="hidden text-white bg-indigo-600 hover:bg-indigo-700 rounded px-3 py-1 text-sm cursor-pointer border-0 h-8 whitespace-nowrap flex items-center" title="Merge back to main window">↙ Dock</button>
         <button id="refresh-room-btn" class="text-white bg-black/15 hover:bg-black/25 rounded px-3 py-1 text-sm cursor-pointer border-0 h-8 whitespace-nowrap flex items-center">↻ Refresh</button>
         <button id="settings-trigger" class="text-white bg-black/15 hover:bg-black/25 rounded px-3 py-1 text-sm cursor-pointer border-0 h-8 whitespace-nowrap flex items-center">⚙ Settings</button>
         <button id="close-room-btn" class="text-white bg-red-700 hover:bg-red-800 rounded px-3 py-1 text-sm cursor-pointer border-0 h-8 flex items-center">Close Room</button>
       </div>
           <div id="home-button" class="flex items-center justify-center h-full w-15 cursor-pointer select-none bg-black/15 hover:bg-black/25 text-sm tab-item tab-label break-normal text-center">Home</div>
           <div id="refresh-room-list" class="hidden flex items-center h-full w-20 cursor-pointer select-none bg-black/15 hover:bg-black/25 text-sm tab-item tab-label break-normal text-center">Refresh Room List</div>
+      <button id="sound-toggle" type="button" title="Toggle notification sound" class="text-white bg-black/15 hover:bg-black/25 rounded px-2.5 py-1 text-sm cursor-pointer border-0 h-8 whitespace-nowrap flex items-center">🔔</button>
       <button id="theme-toggle" class="text-white bg-black/15 hover:bg-black/25 rounded px-3 py-1 text-sm cursor-pointer border-0 h-8 whitespace-nowrap flex items-center">☀️</button>
 
       <div class="status-chip">
@@ -189,6 +212,10 @@
           <label class="text-sm text-gray-600 dark:text-gray-400 block mb-1">Ruleset ID (optional)</label>
           <input id="popup-ruleset-id" type="number" class="w-full border border-gray-300 dark:border-gray-600 rounded px-2 py-1 bg-gray-100 dark:bg-gray-700 text-gray-800 dark:text-gray-100" />
         </div>
+        <div class="mb-2">
+          <label class="text-xs text-gray-500 dark:text-gray-400 block mb-1">Mod Presets</label>
+          <div id="add-modal-presets" class="flex flex-wrap gap-1"></div>
+        </div>
         <div class="mb-3">
           <label class="text-sm text-gray-600 dark:text-gray-400 block mb-1">Required Mods (space-separated)</label>
           <input id="popup-required-mods" type="text" class="w-full border border-gray-300 dark:border-gray-600 rounded px-2 py-1 bg-gray-100 dark:bg-gray-700 text-gray-800 dark:text-gray-100" />
@@ -227,6 +254,10 @@
         <div class="mb-3">
           <label class="text-sm text-gray-600 dark:text-gray-400 block mb-1">Ruleset ID (optional)</label>
           <input id="popup-edit-ruleset-id" type="number" class="w-full border border-gray-300 dark:border-gray-600 rounded px-2 py-1 bg-gray-100 dark:bg-gray-700 text-gray-800 dark:text-gray-100" />
+        </div>
+        <div class="mb-2">
+          <label class="text-xs text-gray-500 dark:text-gray-400 block mb-1">Mod Presets</label>
+          <div id="edit-modal-presets" class="flex flex-wrap gap-1"></div>
         </div>
         <div class="mb-3">
           <label class="text-sm text-gray-600 dark:text-gray-400 block mb-1">Required Mods (space-separated)</label>
@@ -268,10 +299,16 @@
       </div>
     </div>
 
-    <!-- Invite Ref Modal -->
+    <!-- Referees Management Modal -->
     <div id="invite-ref-modal">
       <div class="modal-content bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700">
-        <h5 class="text-lg font-medium mb-2 text-gray-800 dark:text-gray-100">Invite Referee<span class="result-msg" id="invite-ref-result"></span></h5>
+        <h5 class="text-lg font-medium mb-2 text-gray-800 dark:text-gray-100">Referees <span class="result-msg" id="invite-ref-result"></span></h5>
+        <div class="mb-3">
+          <label class="text-xs uppercase tracking-wider text-gray-500 dark:text-gray-400 block mb-1">Current Referees</label>
+          <div id="referee-list" class="max-h-40 overflow-y-auto scrollbar-hover space-y-1 p-2 rounded bg-gray-100 dark:bg-gray-700/60 text-sm"></div>
+        </div>
+        <hr class="section-divider border-gray-200 dark:border-gray-700" />
+        <div class="text-xs uppercase tracking-wider text-gray-500 dark:text-gray-400 mb-2">Add Referee</div>
         <div class="mb-3">
           <label class="text-sm text-gray-600 dark:text-gray-400 block mb-1">Username (optional)</label>
           <input id="ref-invite-username" type="text" class="w-full border border-gray-300 dark:border-gray-600 rounded px-2 py-1 bg-gray-100 dark:bg-gray-700 text-gray-800 dark:text-gray-100" placeholder="" />
@@ -281,8 +318,8 @@
           <input id="ref-invite-userid" type="number" class="w-full border border-gray-300 dark:border-gray-600 rounded px-2 py-1 bg-gray-100 dark:bg-gray-700 text-gray-800 dark:text-gray-100" placeholder="" />
         </div>
         <div class="modal-footer">
-          <button id="invite-ref-cancel" class="bg-gray-200 dark:bg-gray-700 hover:bg-gray-300 dark:hover:bg-gray-600 px-4 py-2 rounded text-sm text-gray-800 dark:text-gray-100">Cancel</button>
-          <button id="invite-ref-confirm" class="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded text-sm">Invite</button>
+          <button id="invite-ref-cancel" class="bg-gray-200 dark:bg-gray-700 hover:bg-gray-300 dark:hover:bg-gray-600 px-4 py-2 rounded text-sm text-gray-800 dark:text-gray-100">Close</button>
+          <button id="invite-ref-confirm" class="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded text-sm">Add</button>
         </div>
       </div>
     </div>
@@ -290,6 +327,15 @@
 
     <!-- Page content -->
     <div class="container px-4 py-4 pt-14 with-sidebar">
+
+      <!-- Update Banner -->
+      <div id="update-banner" class="hidden flex items-center justify-between gap-3 px-4 py-2 mb-3 rounded-lg bg-indigo-600 text-white text-sm shadow">
+        <span id="update-banner-text">New version available</span>
+        <div class="flex items-center gap-2 shrink-0">
+          <button id="update-banner-download" type="button" class="px-2.5 py-1 rounded bg-white text-indigo-700 font-medium text-xs hover:bg-indigo-50 cursor-pointer">View Release</button>
+          <button id="update-banner-dismiss" type="button" class="px-2 py-1 rounded bg-indigo-500/70 hover:bg-indigo-500 text-white text-xs cursor-pointer">Dismiss</button>
+        </div>
+      </div>
 
       <!-- Room Setup -->
       <div class="bg-white dark:bg-gray-800 rounded-lg shadow p-5 mb-4" id="room-setup">
@@ -341,14 +387,33 @@
       <!-- Room actions -->
       <div id="room-actions" class="hidden">
 
+        <!-- Room Overview Bar -->
+        <div id="room-overview" class="flex flex-wrap items-center gap-2 px-4 py-2.5 mb-3 rounded-lg bg-white dark:bg-gray-800 shadow text-xs">
+          <span id="overview-players" class="overview-pill">Players 0/∞ (0 ready)</span>
+          <span id="overview-type" class="overview-pill">Head-To-Head</span>
+          <span id="overview-queue" class="overview-pill">Host Only</span>
+          <span id="overview-lock" class="overview-pill">Unlocked</span>
+          <span id="overview-password" class="overview-pill hidden">🔒 Password</span>
+          <span class="flex-1"></span>
+          <span id="overview-timer" class="hidden font-mono font-semibold px-2 py-0.5 rounded bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/40"></span>
+          <span id="overview-start-countdown" class="hidden font-mono font-semibold px-2 py-0.5 rounded bg-rose-500/20 text-rose-700 dark:text-rose-300 border border-rose-500/40"></span>
+        </div>
+
         <!-- Chat -->
         <div class="bg-white dark:bg-gray-800 rounded-lg shadow p-5 mb-4">
-          <div class="grid grid-cols-2 grid-rows-1">
-            <h2 class="text-lg font-medium mb-3">Chat</h2>
-            <div class="justify-self-end">
-            <span class="label p-1/2">Status:</span>
-            <span class="value status-idle" id="cur-match-status">Idle</span>
-          </div>
+          <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+            <div class="flex items-center gap-2">
+              <h2 class="text-lg font-medium">Chat</h2>
+              <span class="text-xs px-2 py-0.5 rounded bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-200">
+                Status: <span class="font-semibold" id="cur-match-status">Idle</span>
+              </span>
+            </div>
+            <div class="flex flex-wrap items-center gap-1.5">
+              <button id="chat-autoscroll-btn" type="button" class="chat-toolbar-btn chat-toolbar-active" title="Toggle auto-scroll to latest messages">AutoScroll</button>
+              <button id="chat-timestamps-btn" type="button" class="chat-toolbar-btn chat-toolbar-active" title="Show or hide timestamps">Time</button>
+              <button id="chat-utc-btn" type="button" class="chat-toolbar-btn" title="Switch between local time and UTC+0">Local</button>
+              <button id="chat-savelog-btn" type="button" class="chat-toolbar-btn" title="Export chat log to file">Save Log</button>
+            </div>
           </div>
           <div id="chat-messages" class="scrollbar-hover h-128 overflow-y-auto border border-gray-200 dark:border-gray-600 rounded p-2 mb-3 bg-gray-50 dark:bg-gray-700">
             <div id="no-messages" class="text-gray-500 dark:text-gray-400 text-sm italic">No messages yet...</div>
@@ -393,16 +458,18 @@
 
     </div>
     <template id="tab-template">
-      <div class="flex items-center h-full px-3 cursor-pointer select-none bg-black/15 hover:bg-black/25 text-sm whitespace-nowrap tab-item">
-         <span id="notification" class="w-2 h-2 bg-yellow-400 rounded-full hidden"></span>
-        <span class="tab-label px-1"></span>
+      <div class="flex items-center gap-1 h-full px-2.5 cursor-pointer select-none bg-black/15 hover:bg-black/25 text-sm whitespace-nowrap tab-item">
+        <span id="notification" class="w-2 h-2 bg-yellow-400 rounded-full hidden shrink-0"></span>
+        <span class="tab-label px-0.5"></span>
+        <button type="button" class="tab-detach-btn text-xs px-1 py-0.5 rounded hover:bg-black/25 text-white/80 hover:text-white leading-none cursor-pointer" title="Pop out to window">⧉</button>
       </div>
     </template>
     <template id="player-item">
       <div class="player-item">
         <span class="player-team"></span>
-        <div class="flex-1">
-          <div class="flex items-center gap-2">
+        <div class="flex-1 min-w-0">
+          <div class="flex items-center gap-1.5">
+            <span class="player-slot font-mono text-xs text-gray-500 dark:text-gray-400 shrink-0"></span>
             <span class="player-name"></span>
             <span class="player-status bg-gray-200 dark:bg-gray-600 text-gray-800 dark:text-gray-100">-</span>
             <button class="kick-btn">Kick</button>
@@ -418,6 +485,7 @@
         <span class="player-team"></span>
         <div class="flex-1">
           <div class="flex items-center gap-2">
+            <span class="player-slot font-mono text-xs text-gray-500 dark:text-gray-400 shrink-0"></span>
             <span class="text-gray-400">[ empty slot ]</span>
           </div>
         </div>
@@ -446,7 +514,7 @@
       <div class="flex items-start gap-2 mb-2">
         <img class="chat-avatar w-8 h-8 rounded-full bg-gray-300" src="" alt="Avatar" />
         <div class="flex-1 min-w-0">
-          <div class="chat-username text-sm font-medium text-gray-900 dark:text-gray-100"></div>
+          <div class="chat-username text-sm font-medium text-gray-900 dark:text-gray-100 inline-block"></div>
           <div class="chat-message text-sm text-gray-700 dark:text-gray-300 break-words"></div>
         </div>
           <div class="chat-timestamp text-sm text-gray-700 dark:text-gray-300 whitespace-nowrap shrink-0"></div>

@@ -22,7 +22,14 @@ class RefereeClient {
     }
     setConnected(val, reconnected = false) {
         this.connected = val
-        this.sendToRenderer('connection-update', { connected: val, reconnected })
+        const autoReconnected = Boolean(val && reconnected && this.callbacks.onAutoReconnected)
+        const handledByMain = Boolean(this.manualReconnecting || autoReconnected)
+        this.sendToRenderer('connection-update', { connected: val, reconnected, handledByMain })
+        if (autoReconnected) {
+            Promise.resolve(this.callbacks.onAutoReconnected()).catch((err) => {
+                console.error('Error during main-process auto-rejoin:', err)
+            })
+        }
     }
     scheduleReconnect() {
         if (this.disposing || this.manualReconnecting || this.reconnectTimer) return

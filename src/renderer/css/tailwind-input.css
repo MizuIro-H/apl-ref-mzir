@@ -150,7 +150,7 @@
   position: fixed;
   inset: 0;
   background: rgba(0,0,0,0.5);
-  z-index: 2000;
+  z-index: 2100;
   align-items: center;
   justify-content: center;
 }
@@ -510,4 +510,151 @@ input[type="number"]:disabled {
 #make-room-unlimited,
 #settings-unlimited {
   border: 1px solid transparent;
+}
+
+@layer components {
+  /* 房间总览胶囊（放在 components 层，避免覆盖 Tailwind utilities 层的 hidden） */
+  .overview-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 8px;
+    border-radius: 9999px;
+    background: #e5e7eb;
+    color: #374151;
+    font-weight: 500;
+  }
+  .dark .overview-pill {
+    background: #374151;
+    color: #e5e7eb;
+  }
+  .overview-pill-warn {
+    background: #fef3c7;
+    color: #92400e;
+  }
+  .dark .overview-pill-warn {
+    background: rgba(245, 158, 11, 0.2);
+    color: #fcd34d;
+  }
+
+  /* 聊天工具栏按钮 */
+  .chat-toolbar-btn {
+    font-size: 0.75rem;
+    padding: 2px 8px;
+    border-radius: 4px;
+    border: 1px solid #d1d5db;
+    background: #f3f4f6;
+    color: #374151;
+    cursor: pointer;
+  }
+  .chat-toolbar-btn:hover {
+    background: #e5e7eb;
+  }
+  .dark .chat-toolbar-btn {
+    border-color: #4b5563;
+    background: #374151;
+    color: #d1d5db;
+  }
+  .dark .chat-toolbar-btn:hover {
+    background: #4b5563;
+  }
+  .chat-toolbar-active {
+    background: #2563eb;
+    border-color: #2563eb;
+    color: #ffffff;
+  }
+  .chat-toolbar-active:hover {
+    background: #1d4ed8;
+  }
+  .dark .chat-toolbar-active {
+    background: #2563eb;
+    border-color: #3b82f6;
+    color: #ffffff;
+  }
+  .dark .chat-toolbar-active:hover {
+    background: #1d4ed8;
+  }
+
+  /* Mod 预设芯片 */
+  .mod-preset-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    font-size: 0.72rem;
+    font-weight: 600;
+    padding: 2px 7px;
+    border-radius: 4px;
+    background: #d1d5db;
+    color: #1f2937;
+    border: none;
+    cursor: pointer;
+  }
+  .mod-preset-chip:hover {
+    background: #9ca3af;
+  }
+  .dark .mod-preset-chip {
+    background: #374151;
+    color: #e5e7eb;
+  }
+  .dark .mod-preset-chip:hover {
+    background: #4b5563;
+  }
+}
+
+/* 聊天用户名队伍/裁判着色 */
+.chat-user-red {
+  background: #dc2626;
+  color: #ffffff !important;
+  padding: 1px 6px;
+  border-radius: 4px;
+}
+.chat-user-blue {
+  background: #2563eb;
+  color: #ffffff !important;
+  padding: 1px 6px;
+  border-radius: 4px;
+}
+.chat-user-ref {
+  background: #7c3aed;
+  color: #ffffff !important;
+  padding: 1px 6px;
+  border-radius: 4px;
+}
+
+/* 玩家状态语义着色 */
+.player-status.status-badge-ready {
+  background: #16a34a;
+  color: #ffffff;
+}
+.player-status.status-badge-playing {
+  background: #0284c7;
+  color: #ffffff;
+}
+.player-status.status-badge-finished {
+  background: #0d9488;
+  color: #ffffff;
+}
+.player-status.status-badge-spectating {
+  background: #d97706;
+  color: #ffffff;
+}
+.player-status.status-badge-referee {
+  background: #7c3aed;
+  color: #ffffff;
+}
+.player-status.status-badge-idle {
+  background: #e5e7eb;
+  color: #4b5563;
+}
+.dark .player-status.status-badge-idle {
+  background: #4b5563;
+  color: #d1d5db;
+}
+
+/* 已拆出至独立窗口的 Tab 标记 */
+.tab-item.tab-detached {
+  opacity: 0.72;
+  border-bottom: 2px solid #fde047;
+}
+.tab-item.tab-dragging {
+  opacity: 0.5;
 }
