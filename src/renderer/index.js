@@ -714,10 +714,14 @@ document.getElementById('edit-playlist-confirm').addEventListener('click', async
 })
 
 
-// Expand Event Log
-document.getElementById("expand-events").addEventListener('click', () => {
-    document.getElementById("room-rightbar").classList.toggle("grid-rows-[2fr_2fr_3fr]")
-    document.getElementById("room-rightbar").classList.toggle("grid-rows-[5fr_5fr_1fr]")
+// Expand / Collapse Event Log
+const expandEventsBtn = document.getElementById("expand-events")
+expandEventsBtn.addEventListener('click', () => {
+    const rightbar = document.getElementById("room-rightbar")
+    const expanded = rightbar.classList.toggle("grid-rows-[1fr_1fr_4fr]")
+    rightbar.classList.toggle("grid-rows-[5fr_5fr_2fr]", !expanded)
+    expandEventsBtn.textContent = expanded ? "Collapse" : "Expand"
+    expandEventsBtn.setAttribute("aria-expanded", String(expanded))
 })
 
 const invitePlayerModal = document.getElementById('invite-player-modal')

@@ -140,9 +140,7 @@
 .event-log {
   font-size: 0.78rem;
   font-family: monospace;
-  border-radius: 4px;
-  padding: 6px 8px;
-  display: full;
+  padding: 8px 16px;
 }
 .event-entry { padding: 2px 0; border-bottom: 1px solid; border-color: inherit; }
 .event-placeholder { font-style: italic; }

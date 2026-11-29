@@ -927,5 +927,20 @@ describe("apl-ref regression fixes", async () => {
         await env.flush();
         const preserved103 = env.byId.get("event-log").children.map(c => c.children[0].textContent).join("|");
         assert.ok(preserved103.includes("MatchAborted"));
+
+        // Expand/Collapse Events button toggles grid ratio, label, and aria-expanded
+        const rightbar = env.byId.get("room-rightbar");
+        const expandBtn = env.byId.get("expand-events");
+        rightbar.classList.add("grid-rows-[5fr_5fr_2fr]");
+        await expandBtn.click();
+        assert.strictEqual(expandBtn.textContent, "Collapse");
+        assert.strictEqual(expandBtn.getAttribute("aria-expanded"), "true");
+        assert.ok(rightbar.classList.contains("grid-rows-[1fr_1fr_4fr]"));
+        assert.ok(!rightbar.classList.contains("grid-rows-[5fr_5fr_2fr]"));
+        await expandBtn.click();
+        assert.strictEqual(expandBtn.textContent, "Expand");
+        assert.strictEqual(expandBtn.getAttribute("aria-expanded"), "false");
+        assert.ok(rightbar.classList.contains("grid-rows-[5fr_5fr_2fr]"));
+        assert.ok(!rightbar.classList.contains("grid-rows-[1fr_1fr_4fr]"));
     });
 });
