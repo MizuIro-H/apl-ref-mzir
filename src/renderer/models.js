@@ -68,6 +68,7 @@ export class Room {
         this.id = resp.room_id
         this.chat_channel_id = resp.chat_channel_id
         this.msg_history = []
+        this.sent_history = []
         this.history_loaded = false
         this.name = resp.name
         this.password = resp.password
@@ -179,6 +180,7 @@ export class Room {
         room.known_teams = { ...(snapshot.known_teams ?? {}) }
         room.last_scores = snapshot.last_scores ? structuredClone(snapshot.last_scores) : null
         room.msg_history = Array.isArray(snapshot.msg_history) ? structuredClone(snapshot.msg_history) : []
+        room.sent_history = Array.isArray(snapshot.sent_history) ? [...snapshot.sent_history] : []
         room.history_loaded = Boolean(snapshot.history_loaded)
         room.ref_ids = new Set((snapshot.ref_ids ?? []).map(Number))
 
@@ -285,6 +287,7 @@ export class Room {
             last_completed_playlist_id: this.last_completed_playlist_id,
             last_scores: this.last_scores ? structuredClone(this.last_scores) : null,
             msg_history: structuredClone(this.msg_history),
+            sent_history: [...this.sent_history],
             history_loaded: this.history_loaded,
             timer_end_at: this.timer_end_at,
             server_countdowns: Array.from(this.server_countdowns.values()).map(cd => ({ ...cd })),
@@ -636,6 +639,16 @@ export class Room {
         return { empty, undefault_settings }
     }
 
+    #updateModSettingsEmptyState() {
+        const emptyEl = document.getElementById("mod-settings-empty")
+        if (!emptyEl) return
+        const reqModsDiv = document.getElementById("req-verbose-mods")
+        const verboseMods = document.getElementById("mods-verbose-container")
+        const hasReq = Boolean(reqModsDiv && !reqModsDiv.classList.contains("hidden"))
+        const hasPlayerMods = Boolean(verboseMods && verboseMods.children.length > 0)
+        emptyEl.classList.toggle("hidden", hasReq || hasPlayerMods)
+    }
+
     async #addVerboseMods(user_id, mods) {
         const gen = this.ui_generation
         let user = await this.GetUser(user_id, true)
@@ -658,10 +671,12 @@ export class Room {
         }
         if (empty) {
             if (cur != null) cur.remove()
+            this.#updateModSettingsEmptyState()
             return;
         }
         mod_div.dataset.user_id = user_id
         if (cur == null) verboseMods.appendChild(clone)
+        this.#updateModSettingsEmptyState()
     }
 
     /**
@@ -997,13 +1012,15 @@ export class Room {
      */
     updateOverviewUI() {
         if (!this.active) return
-        const activePlayers = Object.values(this.players).filter(p => p && p.status !== "referee")
-        const readyCount = activePlayers.filter(p => p.status === "ready").length
+        const isReferee = (p) => !p || p.status === "referee" || this.ref_ids.has(Number(p.id))
+        const nonRefPlayers = Object.values(this.players).filter(p => !isReferee(p))
+        const activeParticipants = nonRefPlayers.filter(p => p.status !== "spectating")
+        const readyCount = activeParticipants.filter(p => p.status === "ready").length
         const capLabel = this.max_participants != null ? String(this.max_participants) : "∞"
 
         const playersEl = document.getElementById("overview-players")
         if (playersEl) {
-            playersEl.textContent = `Players ${activePlayers.length}/${capLabel} (${readyCount} ready)`
+            playersEl.textContent = `Players ${nonRefPlayers.length}/${capLabel} (${readyCount}/${activeParticipants.length} ready)`
         }
         const typeEl = document.getElementById("overview-type")
         if (typeEl) {
@@ -1057,7 +1074,9 @@ export class Room {
         }
 
         // Room Settings
-        document.getElementById('room-name').textContent = this.name
+        const roomNameEl = document.getElementById('room-name')
+        roomNameEl.textContent = this.name
+        roomNameEl.title = this.name ?? ''
         document.getElementById('cur-match-type').textContent = this.type
         if (!document.getElementById('settings-dropdown').classList.contains('visible')) {
             this.syncSettingsForm()
@@ -1068,11 +1087,15 @@ export class Room {
         const mod_list = req_mods_div.querySelector(".mods-list")
         const mod_template = document.getElementById("player-mod-item")
         mod_list.innerHTML = ""
+        let hasReqModSettings = false
         if (cur != undefined) {
             for (const mod of cur.required_mods) {
-                this.#addModSettingUI(mod_list, mod, mod_template)
+                const res = this.#addModSettingUI(mod_list, mod, mod_template)
+                if (!res.empty) hasReqModSettings = true
             }
         }
+        req_mods_div.classList.toggle("hidden", !hasReqModSettings)
+        this.#updateModSettingsEmptyState()
         // Match State
         document.getElementById('toggle-lock-btn').textContent = this.locked ? "Locked" : "Unlocked"
 
@@ -1102,7 +1125,9 @@ export class Room {
         document.getElementById("playlist-items").innerHTML = ""
         const req_mods_div = document.getElementById('req-verbose-mods')
         req_mods_div.querySelector(".mods-list").innerHTML = ""
+        req_mods_div.classList.add("hidden")
         document.getElementById("mods-verbose-container").innerHTML = ""
+        this.#updateModSettingsEmptyState()
         document.getElementById("player-list").innerHTML = ''
         hideRoomActions()
         document.getElementById('room-setup').classList.remove('hidden')

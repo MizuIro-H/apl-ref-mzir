@@ -1,63 +1,69 @@
 import { parsePlaylistMods } from "./modHandler.js";
 
-export const PRESETS_STORAGE_KEY = "apl_ref_custom_mod_presets_v1";
-const STORAGE_KEY = PRESETS_STORAGE_KEY;
+export const PRESETS_STORAGE_KEY = "apl_ref_mod_presets_v2";
+const LEGACY_STORAGE_KEY = "apl_ref_custom_mod_presets_v1";
 
 /**
- * Lazer 比赛内置常用 Mod 预设（支持自动按当前 ruleset 解析与校验）
+ * 默认 Lazer 赛制常用 Mod 预设（用户可自由增删，也可一键重置恢复）
  */
-export const BUILTIN_MOD_PRESETS = Object.freeze([
-    { id: "builtin-nm", name: "NM", required: "", allowed: "", freestyle: false, builtin: true },
-    { id: "builtin-hd", name: "HD", required: "HD", allowed: "", freestyle: false, builtin: true },
-    { id: "builtin-hr", name: "HR", required: "HR", allowed: "", freestyle: false, builtin: true },
-    { id: "builtin-dt", name: "DT", required: "DT", allowed: "", freestyle: false, builtin: true },
-    { id: "builtin-fm", name: "FM", required: "", allowed: "FM", freestyle: false, builtin: true },
-    { id: "builtin-fmnf", name: "FM+NF", required: "NF", allowed: "FM", freestyle: false, builtin: true },
-    { id: "builtin-hdhr", name: "HDHR", required: "HD HR", allowed: "", freestyle: false, builtin: true },
-    { id: "builtin-hddt", name: "HDDT", required: "HD DT", allowed: "", freestyle: false, builtin: true }
+export const DEFAULT_MOD_PRESETS = Object.freeze([
+    { id: "default-nm", name: "NM", required: "", allowed: "", freestyle: false },
+    { id: "default-hd", name: "HD", required: "HD", allowed: "", freestyle: false },
+    { id: "default-hr", name: "HR", required: "HR", allowed: "", freestyle: false },
+    { id: "default-dt", name: "DT", required: "DT", allowed: "", freestyle: false },
+    { id: "default-fm", name: "FM", required: "", allowed: "FM", freestyle: false }
 ]);
 
-/**
- * 读取用户自定义 Mod 预设
- */
-export function loadCustomModPresets() {
+function normalizePresetList(list) {
+    if (!Array.isArray(list)) return [];
+    return list
+        .filter(item => item && typeof item.name === "string" && item.name.trim())
+        .map((item, idx) => ({
+            id: typeof item.id === "string" && item.id ? item.id : `preset-${idx}`,
+            name: item.name.trim(),
+            required: String(item.required ?? "").trim(),
+            allowed: String(item.allowed ?? "").trim(),
+            freestyle: Boolean(item.freestyle)
+        }));
+}
+
+function loadLegacyCustomPresets() {
     try {
-        const raw = localStorage.getItem(STORAGE_KEY);
+        const raw = localStorage.getItem(LEGACY_STORAGE_KEY);
         if (!raw) return [];
-        const parsed = JSON.parse(raw);
-        if (!Array.isArray(parsed)) return [];
-        return parsed
-            .filter(item => item && typeof item.name === "string" && item.name.trim())
-            .map((item, idx) => ({
-                id: typeof item.id === "string" && item.id ? item.id : `custom-${idx}`,
-                name: item.name.trim(),
-                required: String(item.required ?? "").trim(),
-                allowed: String(item.allowed ?? "").trim(),
-                freestyle: Boolean(item.freestyle),
-                builtin: false
-            }));
+        return normalizePresetList(JSON.parse(raw));
     } catch {
         return [];
     }
 }
 
-export function saveCustomModPresets(presets) {
+export function saveModPresets(presets) {
     try {
-        const cleaned = (presets ?? []).map(p => ({
-            id: p.id,
-            name: p.name,
-            required: p.required ?? "",
-            allowed: p.allowed ?? "",
-            freestyle: Boolean(p.freestyle)
-        }));
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(cleaned));
+        const cleaned = normalizePresetList(presets);
+        localStorage.setItem(PRESETS_STORAGE_KEY, JSON.stringify(cleaned));
     } catch {
         // 忽略本地存储不可用时的异常
     }
 }
 
+/**
+ * 读取全部当前生效的 Mod 预设（首次自动加载默认 5 项并合并旧版自定义预设）
+ */
 export function getAllModPresets() {
-    return [...BUILTIN_MOD_PRESETS, ...loadCustomModPresets()];
+    try {
+        const raw = localStorage.getItem(PRESETS_STORAGE_KEY);
+        if (raw !== null) {
+            const parsed = JSON.parse(raw);
+            if (Array.isArray(parsed)) {
+                return normalizePresetList(parsed);
+            }
+        }
+    } catch {
+        // 解析失败时回退默认列表
+    }
+    const defaults = DEFAULT_MOD_PRESETS.map(p => ({ ...p }));
+    const legacy = loadLegacyCustomPresets();
+    return [...defaults, ...legacy];
 }
 
 export function addCustomModPreset({ name, required = "", allowed = "", freestyle = false }) {
@@ -65,25 +71,30 @@ export function addCustomModPreset({ name, required = "", allowed = "", freestyl
     if (!trimmedName) {
         return { success: false, error: "Preset name is required." };
     }
-    const existing = loadCustomModPresets();
+    const existing = getAllModPresets();
     const id = `custom-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
     const entry = {
         id,
         name: trimmedName,
         required: String(required ?? "").trim(),
         allowed: String(allowed ?? "").trim(),
-        freestyle: Boolean(freestyle),
-        builtin: false
+        freestyle: Boolean(freestyle)
     };
-    saveCustomModPresets([...existing, entry]);
+    saveModPresets([...existing, entry]);
     return { success: true, data: entry };
 }
 
 export function removeCustomModPreset(id) {
-    const existing = loadCustomModPresets();
+    const existing = getAllModPresets();
     const next = existing.filter(p => p.id !== id);
-    saveCustomModPresets(next);
+    saveModPresets(next);
     return next.length !== existing.length;
+}
+
+export function resetModPresets() {
+    const defaults = DEFAULT_MOD_PRESETS.map(p => ({ ...p }));
+    saveModPresets(defaults);
+    return defaults;
 }
 
 /**

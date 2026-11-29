@@ -36,6 +36,7 @@ import {
     getAllModPresets,
     addCustomModPreset,
     removeCustomModPreset,
+    resetModPresets,
     resolvePresetForMode
 } from "./presets.js"
 
@@ -165,11 +166,33 @@ function ensureRoomInstance(roomData) {
     return created
 }
 
+const MAX_SENT_HISTORY = 100
+let chatHistoryIndex = -1
+let chatHistoryDraft = ''
+
+function resetChatHistoryNav() {
+    chatHistoryIndex = -1
+    chatHistoryDraft = ''
+}
+
+function recordSentHistory(targetRoom, text) {
+    if (!targetRoom || !text) return
+    if (!Array.isArray(targetRoom.sent_history)) targetRoom.sent_history = []
+    if (targetRoom.sent_history.at(-1) !== text) {
+        targetRoom.sent_history.push(text)
+        if (targetRoom.sent_history.length > MAX_SENT_HISTORY) {
+            targetRoom.sent_history.shift()
+        }
+    }
+}
+
 function showRoom(targetRoom) {
-    if (room != undefined && room !== targetRoom) room.active = false
+    const switchedRoom = room !== targetRoom
+    if (room != undefined && switchedRoom) room.active = false
     room = targetRoom
     room.active = true
     desiredRoomId = room.id
+    if (switchedRoom) resetChatHistoryNav()
     hideRoomCreation()
     room.showRoomActions()
     setActiveEventRoom(room.id)
@@ -320,7 +343,8 @@ if (IS_DETACHED_WINDOW) {
     })
     document.getElementById('dock-room-btn')?.classList.remove('hidden')
     document.getElementById('home-button')?.classList.add('hidden')
-    document.getElementById('tabs')?.classList.add('hidden')
+    const detachedTabs = document.getElementById('tabs')
+    if (detachedTabs) detachedTabs.innerHTML = ''
     document.getElementById('room-setup')?.classList.add('hidden')
     window.api.windows?.onRequestDockRoom?.(() => {
         dockCurrentRoom()
@@ -715,18 +739,16 @@ function renderModPresets() {
 
             btn.addEventListener('click', () => applyPresetToCurrentMap(preset))
 
-            if (!preset.builtin) {
-                const del = document.createElement('span')
-                del.className = 'preset-delete-btn ml-0.5 text-red-500 hover:text-red-400 font-bold'
-                del.textContent = '×'
-                del.title = 'Delete custom preset'
-                del.addEventListener('click', (e) => {
-                    e.stopPropagation()
-                    removeCustomModPreset(preset.id)
-                    renderModPresets()
-                })
-                btn.appendChild(del)
-            }
+            const del = document.createElement('span')
+            del.className = 'preset-delete-btn ml-0.5 text-gray-500 hover:text-red-500 dark:text-gray-400 dark:hover:text-red-400 font-bold'
+            del.textContent = '×'
+            del.title = 'Remove preset'
+            del.addEventListener('click', (e) => {
+                e.stopPropagation()
+                removeCustomModPreset(preset.id)
+                renderModPresets()
+            })
+            btn.appendChild(del)
             bar.appendChild(btn)
         }
     }
@@ -756,6 +778,12 @@ document.getElementById('toggle-custom-preset-btn')?.addEventListener('click', (
 
 document.getElementById('custom-preset-cancel')?.addEventListener('click', () => {
     document.getElementById('custom-preset-form')?.classList.add('hidden')
+})
+
+document.getElementById('custom-preset-reset')?.addEventListener('click', () => {
+    resetModPresets()
+    renderModPresets()
+    showToast('Reset presets to defaults (NM, HD, HR, DT, FM)')
 })
 
 document.getElementById('custom-preset-save')?.addEventListener('click', () => {
@@ -902,8 +930,27 @@ function debugMode() {
 }
 
 // Scores
+/**
+ * 格式化 PP：精确到最多 3 位小数，且最多 5 位有效数字（不输出科学计数法）。
+ * @param {number|null|undefined} pp
+ * @returns {string}
+ */
 function formatPP(pp) {
-    return typeof pp === 'number' && Number.isFinite(pp) ? `${pp.toFixed(1)} pp` : '-'
+    if (typeof pp !== 'number' || !Number.isFinite(pp)) return '-'
+    const calcDecimals = (val) => {
+        const abs = Math.abs(val)
+        if (abs < 1) return 3
+        const intDigits = Math.floor(Math.log10(abs)) + 1
+        return Math.max(0, Math.min(3, 5 - intDigits))
+    }
+    let decimals = calcDecimals(pp)
+    const rounded = Number(pp.toFixed(decimals))
+    const postDecimals = calcDecimals(rounded)
+    if (postDecimals < decimals) {
+        decimals = postDecimals
+    }
+    const normalized = Object.is(rounded, -0) ? 0 : pp
+    return `${normalized.toFixed(decimals)} pp`
 }
 
 function addSoloScore(username, score, pp = null) {
@@ -915,7 +962,9 @@ function addSoloScore(username, score, pp = null) {
     const ppEl = clone.querySelector('.score-player-pp')
     if (ppEl) ppEl.textContent = formatPP(pp)
 
-    document.querySelector(".score-players-solo").appendChild(clone)
+    const soloWrap = document.querySelector(".score-players-solo")
+    soloWrap.classList.remove("hidden")
+    soloWrap.appendChild(clone)
 }
 
 function addTeamSoloScore(username, score, team, pp = null) {
@@ -924,22 +973,49 @@ function addTeamSoloScore(username, score, team, pp = null) {
     const template = document.getElementById("player-score")
     const clone = template.content.cloneNode(true)
 
-    clone.querySelector('.score-player-name').textContent = username
-    clone.querySelector('.score-player-score').textContent = Number(score).toLocaleString()
+    const rowEl = clone.querySelector('.score-row') ?? clone.firstElementChild
+    const nameEl = clone.querySelector('.score-player-name')
+    const metricsEl = clone.querySelector('.score-player-metrics')
+    const scoreEl = clone.querySelector('.score-player-score')
     const ppEl = clone.querySelector('.score-player-pp')
+
+    nameEl.textContent = username
+    scoreEl.textContent = Number(score).toLocaleString()
     if (ppEl) ppEl.textContent = formatPP(pp)
+
+    // 蓝队按中轴线与红队镜像对称：PP（靠中轴）→ 分数 → 用户名（最右）
+    if (team === "blue") {
+        rowEl?.classList.add('flex-row-reverse')
+        nameEl.classList.add('text-right')
+        metricsEl?.classList.add('flex-row-reverse')
+        scoreEl.classList.remove('text-right')
+        scoreEl.classList.add('text-left')
+        if (ppEl) {
+            ppEl.classList.remove('text-right')
+            ppEl.classList.add('text-left')
+        }
+    }
+
     team_div.appendChild(clone)
 }
 
 function scoreMode(head_to_head) {
+    const teamsWrap = document.getElementById("score-teams")
     const teams = document.querySelectorAll(".score")
+    const soloWrap = document.querySelector(".score-players-solo")
     if (head_to_head) {
+        teamsWrap?.classList.add("hidden")
         for (const team of teams) {
             team.classList.remove("visible")
         }
+        soloWrap?.classList.remove("hidden")
     } else {
+        teamsWrap?.classList.remove("hidden")
         for (const team of teams) {
             team.classList.add("visible")
+        }
+        if (soloWrap) {
+            soloWrap.classList.toggle("hidden", soloWrap.children.length === 0)
         }
     }
 }
@@ -950,6 +1026,8 @@ function removeAllScores() {
     for (const team of team_div) {
         team.querySelector('.score-players').innerHTML = ""
         team.querySelector('.score-team-total').textContent = ""
+        const teamPPEl = team.querySelector('.score-team-pp')
+        if (teamPPEl) teamPPEl.textContent = ""
     }
 }
 
@@ -979,6 +1057,10 @@ function renderRoomScores(targetRoom) {
         const teams = document.querySelectorAll(".score")
         teams[0].querySelector('.score-team-total').textContent = saved.red_total.toLocaleString()
         teams[1].querySelector('.score-team-total').textContent = saved.blue_total.toLocaleString()
+        const redPPEl = teams[0].querySelector('.score-team-pp')
+        const bluePPEl = teams[1].querySelector('.score-team-pp')
+        if (redPPEl) redPPEl.textContent = formatPP(saved.red_pp_total)
+        if (bluePPEl) bluePPEl.textContent = formatPP(saved.blue_pp_total)
     }
 }
 
@@ -1036,6 +1118,10 @@ async function addScore(room_id, playlist_id, {
     const unknown = []
     let red_total = 0
     let blue_total = 0
+    let red_pp_sum = 0
+    let blue_pp_sum = 0
+    let red_has_pp = false
+    let blue_has_pp = false
 
     for (const score of sortedScores) {
         const username = score.user?.username ?? String(score.user_id)
@@ -1046,9 +1132,17 @@ async function addScore(room_id, playlist_id, {
             const team = teamSnapshot[score.user_id]
             if (team == 'red') {
                 red_total += score.total_score
+                if (pp != null) {
+                    red_pp_sum += pp
+                    red_has_pp = true
+                }
                 red.push({ username, score: score.total_score, pp })
             } else if (team == 'blue') {
                 blue_total += score.total_score
+                if (pp != null) {
+                    blue_pp_sum += pp
+                    blue_has_pp = true
+                }
                 blue.push({ username, score: score.total_score, pp })
             } else {
                 unknown.push({ username, score: score.total_score, pp })
@@ -1063,7 +1157,9 @@ async function addScore(room_id, playlist_id, {
         blue,
         unknown,
         red_total,
-        blue_total
+        blue_total,
+        red_pp_total: red_has_pp ? red_pp_sum : null,
+        blue_pp_total: blue_has_pp ? blue_pp_sum : null
     }
     if (targetRoom.active) {
         renderRoomScores(targetRoom)
@@ -1106,6 +1202,7 @@ function str(id) { return document.getElementById(id).value.trim() }
 document.getElementById('home-button').addEventListener('click', async () => {
     if (IS_DETACHED_WINDOW) return
     desiredRoomId = null
+    resetChatHistoryNav()
     if (room != undefined) {
         room.hideUI()
         room = undefined
@@ -1648,27 +1745,72 @@ document.getElementById('chat-send-btn').addEventListener('click', async () => {
     const input = document.getElementById('chat-input')
     const text = str('chat-input')
     if (!text) return
+    const targetRoom = room
     if (commandHandler(text)) {
+        recordSentHistory(targetRoom, text)
+        resetChatHistoryNav()
         input.value = ''
         return
     }
-    const targetRoom = room
     if (targetRoom?.chat_channel_id) {
+        // 发送前立即清空输入框，防止请求未返回时重复按 Enter/Send 发出两条相同消息
+        recordSentHistory(targetRoom, text)
+        resetChatHistoryNav()
+        input.value = ''
         const res = await window.api.api.SendMessage(targetRoom.chat_channel_id, text)
-        if (res?.success && !res.data?.error) {
-            if (room === targetRoom && input.value.trim() === text) input.value = ''
-        } else {
+        if (!res?.success || res.data?.error) {
             const err = res?.error ?? res?.data?.error ?? 'Unknown error'
-            targetRoom.addSystemMsg(`Failed to send message: ${err}`)
+            if (room === targetRoom && input.value.trim() === '') {
+                input.value = text
+                targetRoom.addSystemMsg(`Failed to send message: ${err}`)
+            } else {
+                targetRoom.addSystemMsg(`Failed to send message ("${text}"): ${err}`)
+            }
         }
     } else {
         console.log("not sending msg")
     }
 })
 
-document.getElementById('chat-input').addEventListener('keydown', (event) => {
-    if (event.key === 'Enter') {
+const chatInputEl = document.getElementById('chat-input')
+chatInputEl.addEventListener('input', () => {
+    chatHistoryIndex = -1
+    chatHistoryDraft = chatInputEl.value
+})
+
+chatInputEl.addEventListener('keydown', (event) => {
+    if (event.isComposing) return
+    if (event.key === 'Enter' && !event.repeat) {
         document.getElementById('chat-send-btn').click()
+        return
+    }
+    if (event.altKey || event.ctrlKey || event.metaKey) return
+    if (event.key === 'ArrowUp') {
+        const history = room?.sent_history
+        if (!Array.isArray(history) || history.length === 0) return
+        event.preventDefault?.()
+        if (chatHistoryIndex === -1) {
+            chatHistoryDraft = chatInputEl.value
+            chatHistoryIndex = history.length - 1
+        } else if (chatHistoryIndex > 0) {
+            chatHistoryIndex--
+        }
+        chatInputEl.value = history[chatHistoryIndex]
+        const len = chatInputEl.value.length
+        chatInputEl.setSelectionRange?.(len, len)
+    } else if (event.key === 'ArrowDown') {
+        if (chatHistoryIndex === -1) return
+        const history = room?.sent_history ?? []
+        event.preventDefault?.()
+        if (chatHistoryIndex < history.length - 1) {
+            chatHistoryIndex++
+            chatInputEl.value = history[chatHistoryIndex]
+        } else {
+            chatHistoryIndex = -1
+            chatInputEl.value = chatHistoryDraft
+        }
+        const len = chatInputEl.value.length
+        chatInputEl.setSelectionRange?.(len, len)
     }
 })
 
@@ -1751,5 +1893,6 @@ window.rooms = () => rooms
 window.switchRoom = (id) => switchRoom(id)
 window.addTab = (id) => addTab(id)
 window.detachRoomById = (id, bounds) => detachRoomById(id, bounds)
+window.formatPP = formatPP
 window.log = log
 window.sendNotification = (r, type) => r.sendNotification(type)

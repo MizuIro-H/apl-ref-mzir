@@ -213,7 +213,7 @@ function setupEnvironment() {
         "chat-input", "ping-btn", "home-button", "refresh-room-list", "room-setup",
         "room-actions", "room-badge", "navbar-room-controls", "room-name",
         "cur-match-type", "cur-match-status", "player-list", "playlist-items",
-        "mods-verbose-container", "event-log", "toast", "tabs", "chat-messages",
+        "mods-verbose-container", "mod-settings-empty", "event-log", "toast", "tabs", "chat-messages",
         "popup-beatmap-id", "popup-ruleset-id", "popup-required-mods",
         "popup-allowed-mods", "popup-freestyle", "popup-edit-beatmap-id",
         "popup-edit-ruleset-id", "popup-edit-required-mods",
@@ -226,7 +226,7 @@ function setupEnvironment() {
         "mod-presets-bar", "add-modal-presets", "edit-modal-presets",
         "toggle-custom-preset-btn", "custom-preset-form", "custom-preset-name",
         "custom-preset-required", "custom-preset-allowed", "custom-preset-freestyle",
-        "custom-preset-save", "custom-preset-cancel",
+        "custom-preset-save", "custom-preset-cancel", "custom-preset-reset",
         "update-banner", "update-banner-text", "update-banner-download", "update-banner-dismiss"
     ];
     for (const id of ids) reg(makeEl("div", id));
@@ -240,12 +240,16 @@ function setupEnvironment() {
 
     // Scores container
     const scoresContainer = reg(makeEl("div", "scores-container"));
+    const scoreTeams = makeEl("div", "score-teams", ["hidden"]);
+    byId.set("score-teams", scoreTeams);
     for (let i = 0; i < 2; i++) {
         const teamBox = makeEl("div", "", ["score"]);
         teamBox.appendChild(makeEl("div", "", ["score-team-total"]));
+        teamBox.appendChild(makeEl("div", "", ["score-team-pp"]));
         teamBox.appendChild(makeEl("div", "", ["score-players"]));
-        scoresContainer.appendChild(teamBox);
+        scoreTeams.appendChild(teamBox);
     }
+    scoresContainer.appendChild(scoreTeams);
     scoresContainer.appendChild(makeEl("div", "", ["score-players-solo"]));
 
     // Radio buttons
@@ -321,8 +325,10 @@ function setupEnvironment() {
     reg(makeTemplate("player-score", (frag) => {
         const div = makeEl("div", "", ["score-row"]);
         div.appendChild(makeEl("span", "", ["score-player-name"]));
-        div.appendChild(makeEl("span", "", ["score-player-score"]));
-        div.appendChild(makeEl("span", "", ["score-player-pp"]));
+        const metrics = makeEl("span", "", ["score-player-metrics"]);
+        metrics.appendChild(makeEl("span", "", ["score-player-score", "text-right"]));
+        metrics.appendChild(makeEl("span", "", ["score-player-pp", "text-right"]));
+        div.appendChild(metrics);
         frag.appendChild(div);
     }));
 
@@ -730,9 +736,34 @@ describe("apl-ref regression fixes", async () => {
         await env.flush();
         assert.strictEqual(teamBoxes[0].querySelector(".score-team-total").textContent, (700000).toLocaleString());
         assert.strictEqual(teamBoxes[1].querySelector(".score-team-total").textContent, (500000).toLocaleString());
+        assert.strictEqual(teamBoxes[0].querySelector(".score-team-pp").textContent, "345.67 pp");
+        assert.strictEqual(teamBoxes[1].querySelector(".score-team-pp").textContent, "-");
         assert.strictEqual(teamBoxes[0].querySelector(".score-player-score").textContent, (700000).toLocaleString());
-        assert.strictEqual(teamBoxes[0].querySelector(".score-player-pp").textContent, "345.7 pp");
+        assert.strictEqual(teamBoxes[0].querySelector(".score-player-pp").textContent, "345.67 pp");
         assert.strictEqual(teamBoxes[1].querySelector(".score-player-pp").textContent, "-");
+        // Verify formatPP precision: up to 3 decimals and at most 5 significant digits
+        assert.strictEqual(window.formatPP(0), "0.000 pp");
+        assert.strictEqual(window.formatPP(0.12345), "0.123 pp");
+        assert.strictEqual(window.formatPP(4.6123), "4.612 pp");
+        assert.strictEqual(window.formatPP(30.7126), "30.713 pp");
+        assert.strictEqual(window.formatPP(99.9999), "100.00 pp");
+        assert.strictEqual(window.formatPP(107.049), "107.05 pp");
+        assert.strictEqual(window.formatPP(999.999), "1000.0 pp");
+        assert.strictEqual(window.formatPP(1234.56), "1234.6 pp");
+        assert.strictEqual(window.formatPP(9999.96), "10000 pp");
+        assert.strictEqual(window.formatPP(12345.67), "12346 pp");
+        assert.strictEqual(window.formatPP(123456.7), "123457 pp");
+        assert.strictEqual(window.formatPP(null), "-");
+        // Blue team rows mirror Red team rows across the center axis
+        const redRow = teamBoxes[0].querySelector(".score-row");
+        const blueRow = teamBoxes[1].querySelector(".score-row");
+        assert.ok(!redRow.classList.contains("flex-row-reverse"));
+        assert.ok(blueRow.classList.contains("flex-row-reverse"));
+        assert.ok(blueRow.querySelector(".score-player-metrics").classList.contains("flex-row-reverse"));
+        assert.ok(blueRow.querySelector(".score-player-pp").classList.contains("text-left"));
+        // Team Versus shows full-width 2-column grid and hides empty solo container
+        assert.ok(!env.byId.get("score-teams").classList.contains("hidden"));
+        assert.ok(env.root.querySelector(".score-players-solo").classList.contains("hidden"));
     });
 
     it("preserves open settings edits, allows clearing password, and keeps mod settings on playlist edit", async () => {
@@ -887,16 +918,77 @@ describe("apl-ref regression fixes", async () => {
         await env.flush();
         assert.strictEqual(window.rooms()[102].queue_mode, "all_players");
 
-        // Typing a new draft while a previous SendMessage is in flight does not get wiped
+        // Clicking Send / pressing Enter repeatedly while a previous SendMessage is in flight does not send duplicate messages,
+        // and typing a new draft while in flight does not get wiped when the first send finishes.
         let resolveSend;
+        env.sentMessages.length = 0;
         env.apiState.sendMessageImpl = () => new Promise(r => { resolveSend = r; });
         env.byId.get("chat-input").value = "first message";
         const sendPromise = env.byId.get("chat-send-btn").click();
+        assert.strictEqual(env.byId.get("chat-input").value, "");
+        await env.byId.get("chat-send-btn").click();
+        await env.byId.get("chat-input").dispatch("keydown", { key: "Enter" });
+        assert.strictEqual(env.sentMessages.length, 1);
+
         env.byId.get("chat-input").value = "next draft";
         resolveSend({ success: true, data: {} });
         await sendPromise;
         assert.strictEqual(env.byId.get("chat-input").value, "next draft");
+
+        // IME composing Enter or key-repeat Enter does not send
+        env.sentMessages.length = 0;
         env.apiState.sendMessageImpl = async () => ({ success: true, data: {} });
+        await env.byId.get("chat-input").dispatch("keydown", { key: "Enter", isComposing: true });
+        await env.byId.get("chat-input").dispatch("keydown", { key: "Enter", repeat: true });
+        assert.strictEqual(env.sentMessages.length, 0);
+        assert.strictEqual(env.byId.get("chat-input").value, "next draft");
+
+        // ArrowUp / ArrowDown navigates sent history (messages & commands), deduplicates consecutive entries,
+        // preserves unsent draft, resets on manual edit, and supports re-sending with Enter.
+        const chatInput = env.byId.get("chat-input");
+        chatInput.value = "gl hf";
+        await env.byId.get("chat-send-btn").click();
+        chatInput.value = "gl hf"; // consecutive duplicate should not create two history entries
+        await env.byId.get("chat-send-btn").click();
+        chatInput.value = "!mp listrefs";
+        await env.byId.get("chat-send-btn").click();
+        await env.flush();
+
+        // Keep an unsent draft before navigating history
+        chatInput.value = "wip draft";
+        await chatInput.dispatch("keydown", { key: "ArrowUp" });
+        assert.strictEqual(chatInput.value, "!mp listrefs");
+        await chatInput.dispatch("keydown", { key: "ArrowUp" });
+        assert.strictEqual(chatInput.value, "gl hf");
+        await chatInput.dispatch("keydown", { key: "ArrowUp" });
+        assert.strictEqual(chatInput.value, "first message");
+        // Navigate back down through history to restore unsent draft
+        await chatInput.dispatch("keydown", { key: "ArrowDown" });
+        assert.strictEqual(chatInput.value, "gl hf");
+        await chatInput.dispatch("keydown", { key: "ArrowDown" });
+        assert.strictEqual(chatInput.value, "!mp listrefs");
+        await chatInput.dispatch("keydown", { key: "ArrowDown" });
+        assert.strictEqual(chatInput.value, "wip draft");
+
+        // Manual edit exits history navigation; ArrowUp restarts from latest entry
+        await chatInput.dispatch("keydown", { key: "ArrowUp" });
+        assert.strictEqual(chatInput.value, "!mp listrefs");
+        chatInput.value = "edited draft";
+        await chatInput.dispatch("input", {});
+        await chatInput.dispatch("keydown", { key: "ArrowUp" });
+        assert.strictEqual(chatInput.value, "!mp listrefs");
+        await chatInput.dispatch("keydown", { key: "ArrowDown" });
+        assert.strictEqual(chatInput.value, "edited draft");
+
+        // Resend a recalled message with Enter
+        env.sentMessages.length = 0;
+        await chatInput.dispatch("keydown", { key: "ArrowUp" });
+        await chatInput.dispatch("keydown", { key: "ArrowUp" });
+        assert.strictEqual(chatInput.value, "gl hf");
+        await chatInput.dispatch("keydown", { key: "Enter" });
+        assert.strictEqual(env.sentMessages.length, 1);
+        assert.strictEqual(env.sentMessages[0][1], "gl hf");
+        assert.strictEqual(chatInput.value, "");
 
         // Out-of-order score responses do not overwrite the newer match scores
         let resolveFirstScores;
@@ -952,10 +1044,12 @@ describe("apl-ref regression fixes", async () => {
             }
         };
 
-        // Switch to 103 (has verbose player mod DT 1.25x) then back to 102 (no verbose player mods)
+        // Switch to 103 (has verbose player mod DT 1.25x, no map required mod settings) then back to 102 (has map DT[1.2], no verbose player mods)
         window.switchRoom(103);
         await env.flush();
         assert.strictEqual(env.byId.get("mods-verbose-container").children.length, 1);
+        assert.ok(env.byId.get("req-verbose-mods").classList.contains("hidden"));
+        assert.ok(env.byId.get("mod-settings-empty").classList.contains("hidden"));
 
         // Emit room-scoped events in 103 and 102
         env.emitEvent("MatchAborted", { room_id: 103 });
@@ -967,8 +1061,10 @@ describe("apl-ref regression fixes", async () => {
 
         window.switchRoom(102);
         await env.flush();
-        // Verbose mods from 103 must be cleared in 102
+        // Verbose mods from 103 must be cleared in 102, while Current Map DT[1.2] stays visible
         assert.strictEqual(env.byId.get("mods-verbose-container").children.length, 0);
+        assert.ok(!env.byId.get("req-verbose-mods").classList.contains("hidden"));
+        assert.ok(env.byId.get("mod-settings-empty").classList.contains("hidden"));
         const log102Text = env.byId.get("event-log").children.map(c => c.children[0].textContent).join("|");
         assert.ok(log102Text.includes("MatchStarted"));
         assert.ok(!log102Text.includes("MatchAborted"));
@@ -1027,7 +1123,14 @@ describe("apl-ref regression fixes", async () => {
         assert.strictEqual(window.rooms()[103].name, "Room 103 Force Refreshed");
         assert.strictEqual(window.rooms()[103].last_completed_playlist_id, 603);
         assert.strictEqual(window.rooms()[103].last_scores.red_total, 888888);
-        assert.strictEqual(env.root.querySelectorAll(".score")[0].querySelector(".score-player-pp").textContent, "410.2 pp");
+        assert.strictEqual(env.root.querySelectorAll(".score")[0].querySelector(".score-player-pp").textContent, "410.20 pp");
+
+        // When neither Current Map nor players have custom mod settings, hide Current Map card and show empty placeholder
+        env.emitEvent("UserModsChanged", { room_id: 103, user_id: 10, mods: [{ acronym: "HD" }] });
+        await env.flush();
+        assert.ok(env.byId.get("req-verbose-mods").classList.contains("hidden"));
+        assert.strictEqual(env.byId.get("mods-verbose-container").children.length, 0);
+        assert.ok(!env.byId.get("mod-settings-empty").classList.contains("hidden"));
 
         // Burst of 250 events in room 102 must not evict room 103's event history
         for (let i = 0; i < 250; i++) {
@@ -1076,8 +1179,8 @@ describe("apl-ref regression fixes", async () => {
         window.switchRoom(201);
         await env.flush();
 
-        // Room overview pills
-        assert.strictEqual(env.byId.get("overview-players").textContent, "Players 2/4 (1 ready)");
+        // Room overview pills (ready count excludes spectating players and referees)
+        assert.strictEqual(env.byId.get("overview-players").textContent, "Players 2/4 (1/1 ready)");
         assert.strictEqual(env.byId.get("overview-type").textContent, "Team Versus");
         assert.strictEqual(env.byId.get("overview-queue").textContent, "Round Robin");
         assert.strictEqual(env.byId.get("overview-lock").textContent, "Locked");
@@ -1202,18 +1305,28 @@ describe("apl-ref regression fixes", async () => {
         const lastSys = window.room().msg_history.at(-1).data[0];
         assert.ok(lastSys.includes("Referees (1): RefUser (#1) [You]"));
 
-        // Built-in Mod Preset FM+NF applies NF + legal FreeMods via EditCurrentPlaylistItem
+        // Default presets are concise (NM, HD, HR, DT, FM) and FM applies legal FreeMods
+        const defaultLabels = env.byId.get("mod-presets-bar").children.map(b => b.children[0]?.textContent);
+        assert.deepStrictEqual(defaultLabels, ["NM", "HD", "HR", "DT", "FM"]);
+
         env.sentCommands.length = 0;
-        const fmNfBtn = env.byId.get("mod-presets-bar").children.find(b => b.dataset.preset_id === "builtin-fmnf");
-        assert.ok(fmNfBtn);
-        await fmNfBtn.click();
+        const fmBtn = env.byId.get("mod-presets-bar").children.find(b => b.dataset.preset_id === "default-fm");
+        assert.ok(fmBtn);
+        await fmBtn.click();
         const presetCall = env.sentCommands.find(c => c[0] === "EditCurrentPlaylistItem");
         assert.ok(presetCall);
-        assert.deepStrictEqual(presetCall[2].required_mods, [{ acronym: "NF" }]);
+        assert.deepStrictEqual(presetCall[2].required_mods, []);
         assert.ok(presetCall[2].allowed_mods.length > 0);
-        assert.ok(!presetCall[2].allowed_mods.some(m => m.acronym === "NF"));
 
-        // Custom Mod Preset creation, modal autofill, and deletion
+        // Any default preset (e.g. DT) can be removed by the user
+        const dtBtn = env.byId.get("mod-presets-bar").children.find(b => b.dataset.preset_id === "default-dt");
+        await dtBtn.querySelector(".preset-delete-btn").click();
+        assert.deepStrictEqual(
+            env.byId.get("mod-presets-bar").children.map(b => b.children[0]?.textContent),
+            ["NM", "HD", "HR", "FM"]
+        );
+
+        // Custom Mod Preset creation, modal autofill, deletion, and reset to defaults
         await env.byId.get("toggle-custom-preset-btn").click();
         env.byId.get("custom-preset-name").value = "DT1.2";
         env.byId.get("custom-preset-required").value = "DT[1.2]";
@@ -1232,9 +1345,14 @@ describe("apl-ref regression fixes", async () => {
         assert.strictEqual(env.byId.get("popup-edit-allowed-mods").value, "HD");
         assert.strictEqual(env.byId.get("popup-edit-freestyle").checked, true);
 
-        // Delete custom preset
+        // Delete custom preset & reset back to default 5 presets
         await customBtn.querySelector(".preset-delete-btn").click();
         assert.strictEqual(env.byId.get("mod-presets-bar").children.some(b => b.children[0]?.textContent === "DT1.2"), false);
+        await env.byId.get("custom-preset-reset").click();
+        assert.deepStrictEqual(
+            env.byId.get("mod-presets-bar").children.map(b => b.children[0]?.textContent),
+            ["NM", "HD", "HR", "DT", "FM"]
+        );
     });
 
     it("tracks tiered unread alerts across tab refreshes, respects mute, detaches/reattaches tabs, and shows update banner", async () => {

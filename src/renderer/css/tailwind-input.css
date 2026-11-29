@@ -2,7 +2,8 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 :root {
-  --rightbar-width: 480px;
+  --sidebar-width: clamp(240px, 18vw, 280px);
+  --rightbar-width: clamp(320px, 28vw, 460px);
 }
 
 .scrollbar-hover::-webkit-scrollbar {
@@ -141,6 +142,8 @@
   font-size: 0.78rem;
   font-family: monospace;
   padding: 8px 16px;
+  overflow-x: hidden;
+  overflow-wrap: anywhere;
 }
 .event-entry { padding: 2px 0; border-bottom: 1px solid; border-color: inherit; }
 .event-placeholder { font-style: italic; }
@@ -279,10 +282,10 @@
   position: fixed;
   top: 56px;
   left: 0;
-  width: 280px;
+  width: var(--sidebar-width);
   height: calc(100vh - 56px);
   border-right: 1px solid #e5e7eb;
-  overflow-y: auto;
+  overflow: hidden;
   z-index: 100;
 }
 .dark #room-sidebar {
@@ -309,11 +312,11 @@
   position: fixed;
   top: 56px;
   right: 0;
-  width: var(--rightbar-width);;
+  width: var(--rightbar-width);
   height: calc(100vh - 56px);
   background: #fff;
   border-left: 1px solid #e5e7eb;
-  overflow-y: auto;
+  overflow: hidden;
   z-index: 100;
 }
 .dark #room-rightbar {
@@ -368,6 +371,7 @@
 
 .player-name {
   flex: 1;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -379,6 +383,7 @@
   border-radius: 4px;
   text-transform: uppercase;
   background: #e5e7eb;
+  flex-shrink: 0;
 }
 
 .dark .player-status {
@@ -394,6 +399,7 @@
   color: white;
   border: none;
   cursor: pointer;
+  flex-shrink: 0;
 }
 .kick-btn:hover {
   background: #dc2626;
@@ -424,7 +430,8 @@
 .playlist-item-header {
   display: flex;
   justify-content: space-between;
-  align-items: center;
+  align-items: flex-start;
+  gap: 8px;
   margin-bottom: 8px;
   padding-bottom: 6px;
   border-bottom: 1px solid #e5e7eb;
@@ -436,6 +443,8 @@
 .playlist-item-id {
   font-weight: 600;
   color: #e91e63;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .playlist-item-ruleset {
@@ -453,10 +462,13 @@
 .playlist-item-text {
   display: flex;
   justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
   padding: 2px 0;
 }
 .playlist-item-text .label {
   color: #6b7280;
+  flex-shrink: 0;
 }
 .dark .playlist-item-text .label {
   color: #9ca3af;
@@ -464,6 +476,9 @@
 .playlist-item-text .value {
   font-family: monospace;
   font-weight: 500;
+  min-width: 0;
+  text-align: right;
+  overflow-wrap: anywhere;
 }
 
 .match-state {
@@ -490,9 +505,10 @@
 .match-state-row .value.status-playing { color: #22c55e; }
 
 .container.with-sidebar {
-  margin-left: 280px;
+  margin-left: var(--sidebar-width);
   margin-right: var(--rightbar-width);
-  max-width: calc(100% - 280px - var(--rightbar-width));
+  width: calc(100% - var(--sidebar-width) - var(--rightbar-width));
+  max-width: none;
 }
 
 .score {
@@ -597,6 +613,30 @@ input[type="number"]:disabled {
   }
   .dark .mod-preset-chip:hover {
     background: #4b5563;
+  }
+  .mod-preset-add-btn {
+    display: inline-flex;
+    align-items: center;
+    font-size: 0.72rem;
+    font-weight: 500;
+    padding: 1px 7px;
+    border-radius: 4px;
+    border: 1px dashed #9ca3af;
+    background: transparent;
+    color: #4b5563;
+    cursor: pointer;
+  }
+  .mod-preset-add-btn:hover {
+    background: rgba(0, 0, 0, 0.08);
+    color: #111827;
+  }
+  .dark .mod-preset-add-btn {
+    border-color: #6b7280;
+    color: #d1d5db;
+  }
+  .dark .mod-preset-add-btn:hover {
+    background: rgba(255, 255, 255, 0.1);
+    color: #ffffff;
   }
 }
 
