@@ -4,7 +4,7 @@
 
 Personal enhanced fork of [applearon/apl-ref](https://github.com/applearon/apl-ref) — an osu!lazer referee client.
 
-> Development takes place on the `mzir-fixes` branch while `main` stays aligned with upstream. The Electron package name remains `apl_ref` so existing local OAuth credentials (`config.json` / `token.json`) continue to work without re-setup.
+> Development takes place on the `mzir-enhance` branch while `main` stays aligned with upstream. The Electron package name remains `apl_ref` so existing local OAuth credentials (`config.json` / `token.json`) continue to work without re-setup.
 
 ## Download
 
