@@ -160,12 +160,35 @@ describe("rosu-pp-js local Lazer PP calculation", () => {
             mods: [{ acronym: "DT", settings: { speed_change: 1.2 } }],
             statistics: { perfect: 8, great: 2, good: 0, ok: 0, meh: 0, miss: 0 }
         }, 3);
-        const failPP = calculateScorePP(SAMPLE_OSU_MAP, {
+        const fullPassPP = calculateScorePP(SAMPLE_OSU_MAP, {
+            ruleset_id: 0,
+            max_combo: 5,
+            passed: true,
+            mods: [],
+            statistics: { great: 10, ok: 2, meh: 1, miss: 2, slider_tail_hit: 1, large_tick_hit: 0 }
+        }, 0);
+        // Multiplayer fail play that played through the whole map must get identical full-map PP (no truncation)
+        const failFullPlayedPP = calculateScorePP(SAMPLE_OSU_MAP, {
             ruleset_id: 0,
             max_combo: 5,
             passed: false,
             mods: [],
-            statistics: { great: 5, ok: 1, meh: 0, miss: 2 }
+            statistics: { great: 10, ok: 2, meh: 1, miss: 2, slider_tail_hit: 1, large_tick_hit: 0 }
+        }, 0);
+        // Fail play that quit mid-map (8/15 objects played) must treat the remaining 7 unplayed objects as misses on the full map
+        const failQuitEarlyPP = calculateScorePP(SAMPLE_OSU_MAP, {
+            ruleset_id: 0,
+            max_combo: 5,
+            passed: false,
+            mods: [],
+            statistics: { great: 5, ok: 1, meh: 0, miss: 2, slider_tail_hit: 1, large_tick_hit: 0 }
+        }, 0);
+        const expectedFullMapWithUnplayedMissesPP = calculateScorePP(SAMPLE_OSU_MAP, {
+            ruleset_id: 0,
+            max_combo: 5,
+            passed: true,
+            mods: [],
+            statistics: { great: 5, ok: 1, meh: 0, miss: 9, slider_tail_hit: 1, large_tick_hit: 0 }
         }, 0);
         const accFallbackPP = calculateScorePP(SAMPLE_OSU_MAP, {
             ruleset_id: 0,
@@ -178,7 +201,13 @@ describe("rosu-pp-js local Lazer PP calculation", () => {
         assert.ok(catchNoDropMissPP > 0);
         assert.ok(catchWithDropMissPP < catchNoDropMissPP, `Expected large_tick_miss penalty (${catchWithDropMissPP}) < no miss (${catchNoDropMissPP})`);
         assert.ok(maniaPP > 0);
-        assert.ok(failPP >= 0 && Number.isFinite(failPP));
+        assert.strictEqual(failFullPlayedPP, fullPassPP, "Failed score played to end should match full-map PP");
+        assert.strictEqual(
+            failQuitEarlyPP,
+            expectedFullMapWithUnplayedMissesPP,
+            "Failed score quit early should count unplayed objects as misses on the full map"
+        );
+        assert.ok(failQuitEarlyPP < fullPassPP);
         assert.ok(accFallbackPP > 0);
     });
 

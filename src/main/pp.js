@@ -1,4 +1,5 @@
-const { Beatmap, Performance } = require('rosu-pp-js')
+// 使用基于 MaxOhn/rosu-pp@072ed25 (2026 Q2 SR & PP Rework) 编译的内嵌 WASM 绑定
+const { Beatmap, Performance } = require('../../vendor/rosu-pp-js')
 
 const MAX_BEATMAP_CACHE = 50
 const beatmapCache = new Map()
@@ -36,17 +37,21 @@ async function fetchBeatmapContent(beatmapId, osuServer = 'osu.ppy.sh', fetchImp
 
 /**
  * 将 osu! API v2 SoloScore 对象映射为 rosu-pp-js Performance 参数。
+ * 对于 Failed 成绩（passed === false），始终按完整谱面计算（不截断谱面）；
+ * 若存在未击打的剩余物件，则将剩余物件计入 misses，防止 rosu-pp 默认将其补全为 300。
  * @param {object} score 成绩对象
  * @param {number} mode 规则集 ID（0=osu, 1=taiko, 2=catch, 3=mania）
+ * @param {object|null} [map] 已转换的 Beatmap 实例（可选，用于补全未打完的剩余物件）
  * @returns {object}
  */
-function buildPerformanceArgs(score, mode) {
+function buildPerformanceArgs(score, mode, map = null) {
     const mods = Array.isArray(score.mods) ? score.mods : []
     const args = { lazer: true }
     if (mods.length > 0) args.mods = mods
     if (typeof score.max_combo === 'number') args.combo = score.max_combo
 
     const s = score.statistics && typeof score.statistics === 'object' ? score.statistics : null
+    const maxStats = score.maximum_statistics && typeof score.maximum_statistics === 'object' ? score.maximum_statistics : null
     const hasNum = (keys) => s != null && keys.some(k => typeof s[k] === 'number')
     const hasLegacyKeys = s != null && ['count_300', 'count_100', 'count_50', 'count_miss'].some(k => typeof s[k] === 'number')
 
@@ -63,16 +68,22 @@ function buildPerformanceArgs(score, mode) {
             args.smallTickHits = s.small_tick_hit ?? 0
         }
         if (score.passed === false) {
-            const passed = args.n300 + args.n100 + args.n50 + args.misses
-            if (passed > 0) args.passedObjects = passed
+            const totalObjects = map?.nObjects ?? (typeof maxStats?.great === 'number' ? maxStats.great : null)
+            const played = args.n300 + args.n100 + args.n50 + args.misses
+            if (totalObjects != null && played < totalObjects) {
+                args.misses += totalObjects - played
+            }
         }
     } else if (mode === 1 && hasNum(['great', 'ok', 'miss', 'count_300', 'count_100', 'count_miss'])) {
         args.n300 = s.great ?? s.count_300 ?? 0
         args.n100 = s.ok ?? s.count_100 ?? 0
         args.misses = s.miss ?? s.count_miss ?? 0
         if (score.passed === false) {
-            const passed = args.n300 + args.n100 + args.misses
-            if (passed > 0) args.passedObjects = passed
+            const totalCircles = typeof maxStats?.great === 'number' ? maxStats.great : (map?.nCircles ?? null)
+            const played = args.n300 + args.n100 + args.misses
+            if (totalCircles != null && played < totalCircles) {
+                args.misses += totalCircles - played
+            }
         }
     } else if (mode === 2 && hasNum(['great', 'large_tick_hit', 'large_tick_miss', 'small_tick_hit', 'small_tick_miss', 'miss', 'count_300', 'count_100', 'count_50', 'count_katu', 'count_miss'])) {
         args.n300 = s.great ?? s.count_300 ?? 0
@@ -81,9 +92,20 @@ function buildPerformanceArgs(score, mode) {
         args.nKatu = s.small_tick_miss ?? s.count_katu ?? 0
         // osu!catch counts missed fruits (miss) and missed droplets (large_tick_miss) together.
         args.misses = (s.miss ?? s.count_miss ?? 0) + (s.large_tick_miss ?? 0)
-        if (score.passed === false) {
-            const passed = args.n300 + args.n100 + args.misses
-            if (passed > 0) args.passedObjects = passed
+        if (score.passed === false && maxStats) {
+            if (typeof maxStats.great === 'number') {
+                const totalComboObjects = maxStats.great + (typeof maxStats.large_tick_hit === 'number' ? maxStats.large_tick_hit : 0)
+                const played = args.n300 + args.n100 + args.misses
+                if (played < totalComboObjects) {
+                    args.misses += totalComboObjects - played
+                }
+            }
+            if (typeof maxStats.small_tick_hit === 'number') {
+                const playedTiny = args.n50 + args.nKatu
+                if (playedTiny < maxStats.small_tick_hit) {
+                    args.nKatu += maxStats.small_tick_hit - playedTiny
+                }
+            }
         }
     } else if (mode === 3 && hasNum(['perfect', 'great', 'good', 'ok', 'meh', 'miss', 'count_geki', 'count_300', 'count_katu', 'count_100', 'count_50', 'count_miss'])) {
         args.nGeki = s.perfect ?? s.count_geki ?? 0
@@ -93,8 +115,11 @@ function buildPerformanceArgs(score, mode) {
         args.n50 = s.meh ?? s.count_50 ?? 0
         args.misses = s.miss ?? s.count_miss ?? 0
         if (score.passed === false) {
-            const passed = args.nGeki + args.n300 + args.nKatu + args.n100 + args.n50 + args.misses
-            if (passed > 0) args.passedObjects = passed
+            const totalObjects = map?.nObjects ?? (typeof maxStats?.perfect === 'number' ? maxStats.perfect : null)
+            const played = args.nGeki + args.n300 + args.nKatu + args.n100 + args.n50 + args.misses
+            if (totalObjects != null && played < totalObjects) {
+                args.misses += totalObjects - played
+            }
         }
     } else if (typeof score.accuracy === 'number' && Number.isFinite(score.accuracy)) {
         args.accuracy = score.accuracy <= 1 ? score.accuracy * 100 : score.accuracy
@@ -124,7 +149,7 @@ function calculateScorePP(beatmapContent, score, fallbackRulesetId = 0) {
         if (map.mode !== mode) {
             map.convert(mode, mods.length > 0 ? mods : undefined)
         }
-        const args = buildPerformanceArgs(score, mode)
+        const args = buildPerformanceArgs(score, mode, map)
         perf = new Performance(args)
         attrs = perf.calculate(map)
         return typeof attrs.pp === 'number' && Number.isFinite(attrs.pp) ? attrs.pp : null

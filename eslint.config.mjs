@@ -4,6 +4,7 @@ import { defineConfig } from "eslint/config";
 import stylistic from '@stylistic/eslint-plugin'
 
 export default defineConfig([
+    { ignores: ["vendor/**"] },
     { files: ["**/*.{js,mjs,cjs}"], plugins: { js }, extends: ["js/recommended"], languageOptions: { globals: {...globals.browser, ...globals.node} } },
     { files: ["**/*.js"], languageOptions: { sourceType: "module" } },
     {

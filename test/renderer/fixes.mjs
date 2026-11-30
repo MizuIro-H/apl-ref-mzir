@@ -736,24 +736,43 @@ describe("apl-ref regression fixes", async () => {
         await env.flush();
         assert.strictEqual(teamBoxes[0].querySelector(".score-team-total").textContent, (700000).toLocaleString());
         assert.strictEqual(teamBoxes[1].querySelector(".score-team-total").textContent, (500000).toLocaleString());
-        assert.strictEqual(teamBoxes[0].querySelector(".score-team-pp").textContent, "345.67 pp");
+        assert.strictEqual(teamBoxes[0].querySelector(".score-team-pp").textContent, "345.670 pp");
         assert.strictEqual(teamBoxes[1].querySelector(".score-team-pp").textContent, "-");
         assert.strictEqual(teamBoxes[0].querySelector(".score-player-score").textContent, (700000).toLocaleString());
-        assert.strictEqual(teamBoxes[0].querySelector(".score-player-pp").textContent, "345.67 pp");
+        assert.strictEqual(teamBoxes[0].querySelector(".score-player-pp").textContent, "345.670 pp");
         assert.strictEqual(teamBoxes[1].querySelector(".score-player-pp").textContent, "-");
-        // Verify formatPP precision: up to 3 decimals and at most 5 significant digits
+        // Verify formatPP precision: up to 3 decimals and at most 6 significant digits
         assert.strictEqual(window.formatPP(0), "0.000 pp");
         assert.strictEqual(window.formatPP(0.12345), "0.123 pp");
         assert.strictEqual(window.formatPP(4.6123), "4.612 pp");
         assert.strictEqual(window.formatPP(30.7126), "30.713 pp");
-        assert.strictEqual(window.formatPP(99.9999), "100.00 pp");
-        assert.strictEqual(window.formatPP(107.049), "107.05 pp");
-        assert.strictEqual(window.formatPP(999.999), "1000.0 pp");
-        assert.strictEqual(window.formatPP(1234.56), "1234.6 pp");
-        assert.strictEqual(window.formatPP(9999.96), "10000 pp");
-        assert.strictEqual(window.formatPP(12345.67), "12346 pp");
+        assert.strictEqual(window.formatPP(232.751), "232.751 pp");
+        assert.strictEqual(window.formatPP(999.9999), "1000.00 pp");
+        assert.strictEqual(window.formatPP(1234.567), "1234.57 pp");
+        assert.strictEqual(window.formatPP(9999.999), "10000.0 pp");
+        assert.strictEqual(window.formatPP(12345.67), "12345.7 pp");
+        assert.strictEqual(window.formatPP(99999.96), "100000 pp");
         assert.strictEqual(window.formatPP(123456.7), "123457 pp");
+        assert.strictEqual(window.formatPP(1234567.8), "1234568 pp");
+        assert.strictEqual(window.formatPP(232.751, true), "~232.751 pp");
         assert.strictEqual(window.formatPP(null), "-");
+
+        // Locally calculated PP (pp_calculated: true) displays ~ prefix on both player row and team total
+        env.apiState.scoresResponses["101:602"] = {
+            success: true,
+            data: {
+                scores: [
+                    { user_id: 10, total_score: 700000, pp: 232.751, pp_calculated: true, user: { username: "PlayerRed" } },
+                    { user_id: 20, total_score: 500000, pp: 206.241, user: { username: "PlayerBlue" } }
+                ]
+            }
+        };
+        env.emitEvent("MatchCompleted", { room_id: 101, playlist_item_id: 602 });
+        await env.flush();
+        assert.strictEqual(teamBoxes[0].querySelector(".score-player-pp").textContent, "~232.751 pp");
+        assert.strictEqual(teamBoxes[0].querySelector(".score-team-pp").textContent, "~232.751 pp");
+        assert.strictEqual(teamBoxes[1].querySelector(".score-player-pp").textContent, "206.241 pp");
+        assert.strictEqual(teamBoxes[1].querySelector(".score-team-pp").textContent, "206.241 pp");
         // Blue team rows mirror Red team rows across the center axis
         const redRow = teamBoxes[0].querySelector(".score-row");
         const blueRow = teamBoxes[1].querySelector(".score-row");
@@ -1123,7 +1142,7 @@ describe("apl-ref regression fixes", async () => {
         assert.strictEqual(window.rooms()[103].name, "Room 103 Force Refreshed");
         assert.strictEqual(window.rooms()[103].last_completed_playlist_id, 603);
         assert.strictEqual(window.rooms()[103].last_scores.red_total, 888888);
-        assert.strictEqual(env.root.querySelectorAll(".score")[0].querySelector(".score-player-pp").textContent, "410.20 pp");
+        assert.strictEqual(env.root.querySelectorAll(".score")[0].querySelector(".score-player-pp").textContent, "410.200 pp");
 
         // When neither Current Map nor players have custom mod settings, hide Current Map card and show empty placeholder
         env.emitEvent("UserModsChanged", { room_id: 103, user_id: 10, mods: [{ acronym: "HD" }] });

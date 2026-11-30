@@ -931,17 +931,18 @@ function debugMode() {
 
 // Scores
 /**
- * 格式化 PP：精确到最多 3 位小数，且最多 5 位有效数字（不输出科学计数法）。
+ * 格式化 PP：精确到最多 3 位小数，且最多 6 位有效数字（不输出科学计数法）。
  * @param {number|null|undefined} pp
+ * @param {boolean} [estimated] 是否为本地现算（而非 osu! 服务端官方返回值）
  * @returns {string}
  */
-function formatPP(pp) {
+function formatPP(pp, estimated = false) {
     if (typeof pp !== 'number' || !Number.isFinite(pp)) return '-'
     const calcDecimals = (val) => {
         const abs = Math.abs(val)
         if (abs < 1) return 3
         const intDigits = Math.floor(Math.log10(abs)) + 1
-        return Math.max(0, Math.min(3, 5 - intDigits))
+        return Math.max(0, Math.min(3, 6 - intDigits))
     }
     let decimals = calcDecimals(pp)
     const rounded = Number(pp.toFixed(decimals))
@@ -950,24 +951,35 @@ function formatPP(pp) {
         decimals = postDecimals
     }
     const normalized = Object.is(rounded, -0) ? 0 : pp
-    return `${normalized.toFixed(decimals)} pp`
+    return `${estimated ? '~' : ''}${normalized.toFixed(decimals)} pp`
 }
 
-function addSoloScore(username, score, pp = null) {
+function setPPDisplay(el, pp, estimated = false) {
+    if (!el) return
+    el.textContent = formatPP(pp, estimated)
+    if (typeof pp === 'number' && Number.isFinite(pp)) {
+        el.title = estimated
+            ? 'Calculated locally via rosu-pp (server PP unavailable)'
+            : 'Official osu! server PP'
+    } else {
+        el.title = ''
+    }
+}
+
+function addSoloScore(username, score, pp = null, ppEstimated = false) {
     const template = document.getElementById("player-score")
     const clone = template.content.cloneNode(true)
 
     clone.querySelector('.score-player-name').textContent = username
     clone.querySelector('.score-player-score').textContent = Number(score).toLocaleString()
-    const ppEl = clone.querySelector('.score-player-pp')
-    if (ppEl) ppEl.textContent = formatPP(pp)
+    setPPDisplay(clone.querySelector('.score-player-pp'), pp, ppEstimated)
 
     const soloWrap = document.querySelector(".score-players-solo")
     soloWrap.classList.remove("hidden")
     soloWrap.appendChild(clone)
 }
 
-function addTeamSoloScore(username, score, team, pp = null) {
+function addTeamSoloScore(username, score, team, pp = null, ppEstimated = false) {
     const x = team == "red" ? 0 : 1
     const team_div = document.querySelectorAll(".score")[x].querySelector('.score-players')
     const template = document.getElementById("player-score")
@@ -981,7 +993,7 @@ function addTeamSoloScore(username, score, team, pp = null) {
 
     nameEl.textContent = username
     scoreEl.textContent = Number(score).toLocaleString()
-    if (ppEl) ppEl.textContent = formatPP(pp)
+    setPPDisplay(ppEl, pp, ppEstimated)
 
     // 蓝队按中轴线与红队镜像对称：PP（靠中轴）→ 分数 → 用户名（最右）
     if (team === "blue") {
@@ -1027,7 +1039,10 @@ function removeAllScores() {
         team.querySelector('.score-players').innerHTML = ""
         team.querySelector('.score-team-total').textContent = ""
         const teamPPEl = team.querySelector('.score-team-pp')
-        if (teamPPEl) teamPPEl.textContent = ""
+        if (teamPPEl) {
+            teamPPEl.textContent = ""
+            teamPPEl.title = ""
+        }
     }
 }
 
@@ -1042,25 +1057,23 @@ function renderRoomScores(targetRoom) {
     scoreMode(saved.head_to_head)
     if (saved.head_to_head) {
         for (const entry of saved.solo) {
-            addSoloScore(entry.username, entry.score, entry.pp)
+            addSoloScore(entry.username, entry.score, entry.pp, Boolean(entry.pp_calculated))
         }
     } else {
         for (const entry of saved.red) {
-            addTeamSoloScore(entry.username, entry.score, 'red', entry.pp)
+            addTeamSoloScore(entry.username, entry.score, 'red', entry.pp, Boolean(entry.pp_calculated))
         }
         for (const entry of saved.blue) {
-            addTeamSoloScore(entry.username, entry.score, 'blue', entry.pp)
+            addTeamSoloScore(entry.username, entry.score, 'blue', entry.pp, Boolean(entry.pp_calculated))
         }
         for (const entry of saved.unknown) {
-            addSoloScore(`${entry.username} (unknown team)`, entry.score, entry.pp)
+            addSoloScore(`${entry.username} (unknown team)`, entry.score, entry.pp, Boolean(entry.pp_calculated))
         }
         const teams = document.querySelectorAll(".score")
         teams[0].querySelector('.score-team-total').textContent = saved.red_total.toLocaleString()
         teams[1].querySelector('.score-team-total').textContent = saved.blue_total.toLocaleString()
-        const redPPEl = teams[0].querySelector('.score-team-pp')
-        const bluePPEl = teams[1].querySelector('.score-team-pp')
-        if (redPPEl) redPPEl.textContent = formatPP(saved.red_pp_total)
-        if (bluePPEl) bluePPEl.textContent = formatPP(saved.blue_pp_total)
+        setPPDisplay(teams[0].querySelector('.score-team-pp'), saved.red_pp_total, Boolean(saved.red_pp_estimated))
+        setPPDisplay(teams[1].querySelector('.score-team-pp'), saved.blue_pp_total, Boolean(saved.blue_pp_estimated))
     }
 }
 
@@ -1122,12 +1135,15 @@ async function addScore(room_id, playlist_id, {
     let blue_pp_sum = 0
     let red_has_pp = false
     let blue_has_pp = false
+    let red_pp_estimated = false
+    let blue_pp_estimated = false
 
     for (const score of sortedScores) {
         const username = score.user?.username ?? String(score.user_id)
         const pp = typeof score.pp === 'number' && Number.isFinite(score.pp) ? score.pp : null
+        const pp_calculated = Boolean(score.pp_calculated)
         if (head_to_head) {
-            solo.push({ username, score: score.total_score, pp })
+            solo.push({ username, score: score.total_score, pp, pp_calculated })
         } else {
             const team = teamSnapshot[score.user_id]
             if (team == 'red') {
@@ -1135,17 +1151,19 @@ async function addScore(room_id, playlist_id, {
                 if (pp != null) {
                     red_pp_sum += pp
                     red_has_pp = true
+                    if (pp_calculated) red_pp_estimated = true
                 }
-                red.push({ username, score: score.total_score, pp })
+                red.push({ username, score: score.total_score, pp, pp_calculated })
             } else if (team == 'blue') {
                 blue_total += score.total_score
                 if (pp != null) {
                     blue_pp_sum += pp
                     blue_has_pp = true
+                    if (pp_calculated) blue_pp_estimated = true
                 }
-                blue.push({ username, score: score.total_score, pp })
+                blue.push({ username, score: score.total_score, pp, pp_calculated })
             } else {
-                unknown.push({ username, score: score.total_score, pp })
+                unknown.push({ username, score: score.total_score, pp, pp_calculated })
             }
         }
     }
@@ -1159,7 +1177,9 @@ async function addScore(room_id, playlist_id, {
         red_total,
         blue_total,
         red_pp_total: red_has_pp ? red_pp_sum : null,
-        blue_pp_total: blue_has_pp ? blue_pp_sum : null
+        blue_pp_total: blue_has_pp ? blue_pp_sum : null,
+        red_pp_estimated,
+        blue_pp_estimated
     }
     if (targetRoom.active) {
         renderRoomScores(targetRoom)
