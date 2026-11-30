@@ -1,0 +1,71 @@
+name: Build rosu-pp-js (2026 Q2 Rework)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build-wasm:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout apl-ref-mzir
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Setup Rust stable + wasm32 target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Install wasm-pack
+        run: curl https://rustwasm.github.io/wasm-pack/installer/init.sh -sSf | sh
+
+      - name: Clone pinned MaxOhn/rosu-pp-js and apply 2026 Q2 patch
+        run: |
+          git clone https://github.com/MaxOhn/rosu-pp-js.git /tmp/rosu-pp-js
+          git -C /tmp/rosu-pp-js checkout bb5bb89c763d2384ed05f8e87f6aee0d2d21f0b4
+          node scripts/patch-rosu-pp-js.mjs /tmp/rosu-pp-js
+
+      - name: Build nodejs WASM package
+        working-directory: /tmp/rosu-pp-js
+        run: |
+          wasm-pack build --release --target nodejs --out-dir pkg
+          rm -f pkg/.gitignore
+          ls -la pkg
+
+      - name: Smoke test against beatmap 5418175
+        run: |
+          node -e "
+          const { Beatmap, Performance } = require('/tmp/rosu-pp-js/pkg');
+          (async () => {
+            const osu = await (await fetch('https://osu.ppy.sh/osu/5418175')).text();
+            const map = new Beatmap(osu);
+            const nm = new Performance({ lazer: true }).calculate(map);
+            const uu = new Performance({
+              lazer: true,
+              mods: [{ acronym: 'DA' }, { acronym: 'HD' }],
+              combo: 534,
+              n300: 361,
+              n100: 5,
+              n50: 0,
+              misses: 1,
+              sliderEndHits: 156,
+              largeTickHits: 20,
+              smallTickHits: 0
+            }).calculate(map);
+            console.log('5418175 stars (official 5.5659):', nm.difficulty.stars.toFixed(4));
+            console.log('UU12321 DA+HD pp (client ~233):', uu.pp.toFixed(4));
+            nm.free(); uu.free(); map.free();
+          })();
+          "
+
+      - name: Upload rosu-pp-js nodejs artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: rosu-pp-js-2026q2-nodejs
+          path: /tmp/rosu-pp-js/pkg/**
+          if-no-files-found: error
