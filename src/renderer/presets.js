@@ -112,3 +112,80 @@ export function resolvePresetForMode(preset, mode = 0) {
         }
     };
 }
+
+/**
+ * 将当前 Mod 预设导出为格式化 JSON 字符串（UTF-8 / LF）
+ * @param {Array} [presets]
+ * @returns {string}
+ */
+export function exportModPresetsJson(presets = getAllModPresets()) {
+    const cleaned = normalizePresetList(presets).map(({ name, required, allowed, freestyle }) => ({
+        name,
+        required,
+        allowed,
+        freestyle
+    }));
+    return JSON.stringify({ version: 1, presets: cleaned }, null, 2) + "\n";
+}
+
+/**
+ * 从 JSON 字符串解析并导入 Mod 预设（兼容 { version, presets: [...] } 与纯数组 [...]）
+ * 校验全部通过后才写入本地存储，非法输入不会破坏已有预设。
+ * @param {string} rawJson
+ * @param {{ mode?: number, replace?: boolean }} [options]
+ * @returns {{ success: boolean, data?: Array, count?: number, error?: string }}
+ */
+export function importModPresetsJson(rawJson, { mode = 0, replace = true } = {}) {
+    if (typeof rawJson !== "string" || !rawJson.trim()) {
+        return { success: false, error: "JSON content is empty." };
+    }
+    let parsed;
+    try {
+        parsed = JSON.parse(rawJson);
+    } catch {
+        return { success: false, error: "Invalid JSON format." };
+    }
+
+    const list = Array.isArray(parsed)
+        ? parsed
+        : (parsed && typeof parsed === "object" && Array.isArray(parsed.presets) ? parsed.presets : null);
+
+    if (!list) {
+        return { success: false, error: 'JSON must be an array or contain a "presets" array.' };
+    }
+    if (list.length === 0) {
+        return { success: false, error: "No presets found in JSON." };
+    }
+
+    const validated = [];
+    const stamp = Date.now();
+    const usedIds = new Set();
+
+    for (let i = 0; i < list.length; i++) {
+        const item = list[i];
+        if (!item || typeof item !== "object") {
+            return { success: false, error: `Preset #${i + 1} is not a valid object.` };
+        }
+        const name = typeof item.name === "string" ? item.name.trim() : "";
+        if (!name) {
+            return { success: false, error: `Preset #${i + 1} is missing a valid "name".` };
+        }
+        const required = String(item.required ?? "").trim();
+        const allowed = String(item.allowed ?? "").trim();
+        const freestyle = Boolean(item.freestyle);
+        const check = resolvePresetForMode({ required, allowed, freestyle }, mode);
+        if (!check.success) {
+            return { success: false, error: `Preset "${name}" has invalid mods: ${check.error}` };
+        }
+        let id = typeof item.id === "string" && item.id.trim() ? item.id.trim() : `imported-${stamp}-${i}`;
+        while (usedIds.has(id)) {
+            id = `imported-${stamp}-${i}-${Math.random().toString(36).slice(2, 6)}`;
+        }
+        usedIds.add(id);
+        validated.push({ id, name, required, allowed, freestyle });
+    }
+
+    const next = replace ? validated : [...getAllModPresets(), ...validated];
+    saveModPresets(next);
+    return { success: true, data: next, count: validated.length };
+}

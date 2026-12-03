@@ -37,7 +37,9 @@ import {
     addCustomModPreset,
     removeCustomModPreset,
     resetModPresets,
-    resolvePresetForMode
+    resolvePresetForMode,
+    exportModPresetsJson,
+    importModPresetsJson
 } from "./presets.js"
 
 window.console.error = (...args) => {
@@ -786,6 +788,47 @@ document.getElementById('custom-preset-reset')?.addEventListener('click', () => 
     showToast('Reset presets to defaults (NM, HD, HR, DT, FM)')
 })
 
+document.getElementById('custom-preset-export')?.addEventListener('click', async () => {
+    const json = exportModPresetsJson()
+    const res = await window.api.api.SaveDialog(
+        'Export Mod Presets',
+        'apl_ref_mod_presets.json',
+        json
+    )
+    if (res?.success && !res.data?.cancelled) {
+        showToast('Mod presets exported!')
+    } else if (res && !res.success) {
+        showToast(`Failed to export presets: ${res.error ?? 'Unknown error'}`)
+    }
+})
+
+const customPresetImportFile = document.getElementById('custom-preset-import-file')
+document.getElementById('custom-preset-import')?.addEventListener('click', () => {
+    if (!customPresetImportFile) return
+    customPresetImportFile.value = ''
+    customPresetImportFile.click()
+})
+
+customPresetImportFile?.addEventListener('change', async () => {
+    const file = customPresetImportFile.files?.[0]
+    if (!file) return
+    try {
+        const text = await file.text()
+        const mode = room?.mode ?? 0
+        const res = importModPresetsJson(text, { mode, replace: true })
+        if (!res.success) {
+            showToast(`Import failed: ${res.error}`)
+            return
+        }
+        renderModPresets()
+        showToast(`Imported ${res.count} mod preset${res.count === 1 ? '' : 's'}!`)
+    } catch (err) {
+        showToast(`Import failed: ${err?.message ?? 'Unable to read file.'}`)
+    } finally {
+        customPresetImportFile.value = ''
+    }
+})
+
 document.getElementById('custom-preset-save')?.addEventListener('click', () => {
     const nameEl = document.getElementById('custom-preset-name')
     const reqEl = document.getElementById('custom-preset-required')
@@ -953,6 +996,72 @@ function formatPP(pp, estimated = false) {
     const normalized = Object.is(rounded, -0) ? 0 : pp
     return `${estimated ? '~' : ''}${normalized.toFixed(decimals)} pp`
 }
+
+/**
+ * 将最近一局计分板结果格式化为适合粘贴到裁判表或聊天群的纯文本
+ * @param {object|null|undefined} lastScores
+ * @returns {string|null}
+ */
+function formatScoresForClipboard(lastScores) {
+    if (!lastScores) return null
+    const fmtEntry = (entry) => {
+        const scoreStr = Number(entry.score ?? 0).toLocaleString()
+        const hasPP = typeof entry.pp === 'number' && Number.isFinite(entry.pp)
+        return hasPP
+            ? `${entry.username}: ${scoreStr} (${formatPP(entry.pp, Boolean(entry.pp_calculated))})`
+            : `${entry.username}: ${scoreStr}`
+    }
+
+    if (lastScores.head_to_head) {
+        const solo = Array.isArray(lastScores.solo) ? lastScores.solo : []
+        if (solo.length === 0) return null
+        return solo.map((entry, idx) => `${idx + 1}. ${fmtEntry(entry)}`).join('\n')
+    }
+
+    const red = Array.isArray(lastScores.red) ? lastScores.red : []
+    const blue = Array.isArray(lastScores.blue) ? lastScores.blue : []
+    const unknown = Array.isArray(lastScores.unknown) ? lastScores.unknown : []
+    if (red.length === 0 && blue.length === 0 && unknown.length === 0) return null
+
+    const fmtTeamHeader = (label, total, ppTotal, ppEstimated) => {
+        const totalStr = Number(total ?? 0).toLocaleString()
+        const hasPP = typeof ppTotal === 'number' && Number.isFinite(ppTotal)
+        return hasPP
+            ? `${label}: ${totalStr} (${formatPP(ppTotal, Boolean(ppEstimated))})`
+            : `${label}: ${totalStr}`
+    }
+
+    const sections = []
+    sections.push([
+        fmtTeamHeader('Red Team', lastScores.red_total, lastScores.red_pp_total, lastScores.red_pp_estimated),
+        ...red.map(entry => `- ${fmtEntry(entry)}`)
+    ].join('\n'))
+    sections.push([
+        fmtTeamHeader('Blue Team', lastScores.blue_total, lastScores.blue_pp_total, lastScores.blue_pp_estimated),
+        ...blue.map(entry => `- ${fmtEntry(entry)}`)
+    ].join('\n'))
+    if (unknown.length > 0) {
+        sections.push([
+            'Unknown Team:',
+            ...unknown.map(entry => `- ${fmtEntry(entry)}`)
+        ].join('\n'))
+    }
+    return sections.join('\n\n')
+}
+
+document.getElementById('copy-scores-btn')?.addEventListener('click', async () => {
+    const text = formatScoresForClipboard(room?.last_scores)
+    if (!text) {
+        showToast('No scores to copy.')
+        return
+    }
+    try {
+        await navigator.clipboard.writeText(text)
+        showToast('Scores copied!')
+    } catch {
+        showToast('Failed to copy scores.')
+    }
+})
 
 function setPPDisplay(el, pp, estimated = false) {
     if (!el) return
@@ -1649,6 +1758,12 @@ updateStatus()
 setInterval(() => updateStatus(false), 5000)
 
 // ── Room Setup ─────────────────────────────────────────────────────────────
+function getSelectedMakeMatchType() {
+    const radios = Array.from(document.getElementsByName('make_match_type') ?? [])
+    const checked = radios.find(r => r.checked)
+    return checked?.value === 'team_versus' ? 'team_versus' : 'head_to_head'
+}
+
 document.getElementById('make-room-btn').addEventListener('click', async () => {
     let max_participants = 0
     if (!isUnlimited('make-room-unlimited')) {
@@ -1657,6 +1772,7 @@ document.getElementById('make-room-btn').addEventListener('click', async () => {
         showSlotsError('make-room-slots-error', err)
         if (err) return
     }
+    const desiredMatchType = getSelectedMakeMatchType()
     const result = await osu.MakeRoom({
         ruleset_id: int('make-ruleset-id'),
         beatmap_id: int('make-beatmap-id'),
@@ -1665,6 +1781,17 @@ document.getElementById('make-room-btn').addEventListener('click', async () => {
     })
     if (result.success && result.data) {
         activateNewRoom(result.data)
+        const createdRoom = rooms[result.data.room_id]
+        if (desiredMatchType === 'team_versus' && createdRoom && createdRoom.type !== 'team_versus') {
+            const typeRes = await osu.ChangeRoomSettings(createdRoom.id, { type: 'team_versus' })
+            if (typeRes?.success) {
+                createdRoom.type = 'team_versus'
+                createdRoom.updateUI()
+                renderRoomScores(createdRoom)
+            } else {
+                createdRoom.addSystemMsg(`Room created, but failed to switch Match Type to Team Versus: ${typeRes?.error ?? 'Unknown error'}`)
+            }
+        }
         refreshRoomList()
     }
 })
@@ -1914,5 +2041,6 @@ window.switchRoom = (id) => switchRoom(id)
 window.addTab = (id) => addTab(id)
 window.detachRoomById = (id, bounds) => detachRoomById(id, bounds)
 window.formatPP = formatPP
+window.formatScoresForClipboard = formatScoresForClipboard
 window.log = log
 window.sendNotification = (r, type) => r.sendNotification(type)

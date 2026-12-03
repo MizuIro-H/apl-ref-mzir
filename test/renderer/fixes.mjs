@@ -227,6 +227,8 @@ function setupEnvironment() {
         "toggle-custom-preset-btn", "custom-preset-form", "custom-preset-name",
         "custom-preset-required", "custom-preset-allowed", "custom-preset-freestyle",
         "custom-preset-save", "custom-preset-cancel", "custom-preset-reset",
+        "custom-preset-import", "custom-preset-export", "custom-preset-import-file",
+        "copy-scores-btn",
         "update-banner", "update-banner-text", "update-banner-download", "update-banner-dismiss"
     ];
     for (const id of ids) reg(makeEl("div", id));
@@ -254,6 +256,12 @@ function setupEnvironment() {
 
     // Radio buttons
     for (let i = 0; i < 2; i++) reg(makeEl("input", "", [], { name: "match_type", value: String(i) }));
+    const makeTypeH2h = reg(makeEl("input", "", [], { name: "make_match_type", value: "head_to_head" }));
+    makeTypeH2h.value = "head_to_head";
+    makeTypeH2h.checked = true;
+    const makeTypeTeam = reg(makeEl("input", "", [], { name: "make_match_type", value: "team_versus" }));
+    makeTypeTeam.value = "team_versus";
+    makeTypeTeam.checked = false;
     for (let i = 0; i < 3; i++) reg(makeEl("input", "", [], { name: "queue_mode", value: String(i) }));
     byId.get("make-room-unlimited").setAttribute("aria-pressed", "true");
     byId.get("settings-unlimited").setAttribute("aria-pressed", "false");
@@ -421,7 +429,13 @@ function setupEnvironment() {
             return { success: true, data: {} };
         },
         Ping: async (m) => ({ success: true, data: m }),
-        MakeRoom: async (r) => ({ success: true, data: r }),
+        MakeRoom: async (r) => {
+            sentCommands.push(["MakeRoom", r]);
+            if (typeof apiState.makeRoomImpl === "function") {
+                return await apiState.makeRoomImpl(r);
+            }
+            return { success: true, data: r };
+        },
         InvitePlayer: async () => ({ success: true, data: {} }),
         KickPlayer: async () => ({ success: true, data: {} }),
         BanUser: async () => ({ success: true, data: {} }),
@@ -1571,5 +1585,152 @@ describe("apl-ref regression fixes", async () => {
         env.storage.set("apl_ref_chat_prefs_v1", JSON.stringify({ showTimestamps: true, useUTC: false, autoScroll: true }));
         await env.dispatchWindowEvent("storage", { key: "apl_ref_chat_prefs_v1" });
         assert.strictEqual(env.byId.get("chat-utc-btn").textContent, "Local");
+    });
+
+    it("supports Match Type selection on room creation, Copy Scores formatting/clipboard, and Mod Presets JSON import/export", async () => {
+        // 1. Make Room with Team Versus automatically calls ChangeRoomSettings({ type: "team_versus" })
+        const makeRadios = env.byName.get("make_match_type");
+        makeRadios[0].checked = false;
+        makeRadios[1].checked = true;
+        env.byId.get("make-ruleset-id").value = "0";
+        env.byId.get("make-beatmap-id").value = "23046";
+        env.byId.get("make-room-name").value = "TOURNEY: (Team A) vs (Team B)";
+        env.apiState.makeRoomImpl = async (req) => ({
+            success: true,
+            data: makeRoomResponse(301, {
+                name: req.name,
+                state: { type: "head_to_head", locked: false, slots: [10, 20] },
+                max_participants: req.max_participants === 0 ? null : req.max_participants
+            })
+        });
+        env.sentCommands.length = 0;
+        await env.byId.get("make-room-btn").click();
+        await env.flush();
+
+        assert.ok(env.sentCommands.some(c => c[0] === "MakeRoom" && c[1].name === "TOURNEY: (Team A) vs (Team B)"));
+        assert.ok(env.sentCommands.some(c => c[0] === "ChangeRoomSettings" && c[1] === 301 && c[2]?.type === "team_versus"));
+        assert.strictEqual(window.rooms()[301].type, "team_versus");
+        assert.strictEqual(env.byId.get("cur-match-type").textContent, "team_versus");
+
+        // Make Room with Head-To-Head does NOT call ChangeRoomSettings
+        makeRadios[0].checked = true;
+        makeRadios[1].checked = false;
+        env.apiState.makeRoomImpl = async (req) => ({
+            success: true,
+            data: makeRoomResponse(302, {
+                name: req.name,
+                state: { type: "head_to_head", locked: false, slots: [10, 20] }
+            })
+        });
+        env.sentCommands.length = 0;
+        await env.byId.get("make-room-btn").click();
+        await env.flush();
+        assert.ok(env.sentCommands.some(c => c[0] === "MakeRoom"));
+        assert.strictEqual(env.sentCommands.some(c => c[0] === "ChangeRoomSettings" && c[1] === 302), false);
+        assert.strictEqual(window.rooms()[302].type, "head_to_head");
+
+        // 2. Copy Scores: empty room gives toast without touching clipboard
+        env.clipboardWrites.length = 0;
+        await env.byId.get("copy-scores-btn").click();
+        assert.strictEqual(env.clipboardWrites.length, 0);
+        assert.strictEqual(env.byId.get("toast").textContent, "No scores to copy.");
+
+        // Team Versus copy format includes team totals, total PP (~ for estimated), and player lines
+        window.switchRoom(301);
+        window.rooms()[301].last_scores = {
+            head_to_head: false,
+            solo: [],
+            red: [
+                { username: "Alice", score: 982120, pp: 362.451, pp_calculated: false },
+                { username: "Bob", score: 870220, pp: 322.672, pp_calculated: true }
+            ],
+            blue: [
+                { username: "Carol", score: 945000, pp: 340.12, pp_calculated: false }
+            ],
+            unknown: [],
+            red_total: 1852340,
+            blue_total: 945000,
+            red_pp_total: 685.123,
+            blue_pp_total: 340.12,
+            red_pp_estimated: true,
+            blue_pp_estimated: false
+        };
+        await env.byId.get("copy-scores-btn").click();
+        assert.strictEqual(env.clipboardWrites.length, 1);
+        const copiedTeam = env.clipboardWrites[0];
+        assert.ok(copiedTeam.includes("Red Team: 1,852,340 (~685.123 pp)"));
+        assert.ok(copiedTeam.includes("- Alice: 982,120 (362.451 pp)"));
+        assert.ok(copiedTeam.includes("- Bob: 870,220 (~322.672 pp)"));
+        assert.ok(copiedTeam.includes("Blue Team: 945,000 (340.120 pp)"));
+        assert.strictEqual(env.byId.get("toast").textContent, "Scores copied!");
+
+        // Head-To-Head copy format outputs numbered list
+        const soloText = window.formatScoresForClipboard({
+            head_to_head: true,
+            solo: [
+                { username: "SoloOne", score: 991200, pp: 412.5, pp_calculated: false },
+                { username: "SoloTwo", score: 810000, pp: null, pp_calculated: false }
+            ]
+        });
+        assert.strictEqual(soloText, "1. SoloOne: 991,200 (412.500 pp)\n2. SoloTwo: 810,000");
+
+        // 3. Mod Presets JSON Export & Import (valid object, valid array, invalid JSON/mods guard)
+        await env.byId.get("custom-preset-reset").click();
+        env.saveDialogCalls.length = 0;
+        await env.byId.get("custom-preset-export").click();
+        assert.strictEqual(env.saveDialogCalls.length, 1);
+        assert.strictEqual(env.saveDialogCalls[0].filename, "apl_ref_mod_presets.json");
+        const exported = JSON.parse(env.saveDialogCalls[0].data);
+        assert.strictEqual(exported.version, 1);
+        assert.deepStrictEqual(exported.presets.map(p => p.name), ["NM", "HD", "HR", "DT", "FM"]);
+
+        const importInput = env.byId.get("custom-preset-import-file");
+        const triggerImportText = async (content) => {
+            importInput.files = [{ text: async () => content }];
+            await importInput.dispatch("change");
+        };
+
+        // Import custom tournament JSON object
+        await triggerImportText(JSON.stringify({
+            version: 1,
+            presets: [
+                { name: "NM-NF", required: "NF", allowed: "", freestyle: false },
+                { name: "DT1.2", required: "NF DT[1.2]", allowed: "", freestyle: false },
+                { name: "TB", required: "NF", allowed: "FM", freestyle: false }
+            ]
+        }));
+        const chipsAfterImport = env.byId.get("mod-presets-bar").children.map(c => c.children[0].textContent);
+        assert.deepStrictEqual(chipsAfterImport, ["NM-NF", "DT1.2", "TB"]);
+        assert.strictEqual(env.byId.get("toast").textContent, "Imported 3 mod presets!");
+
+        // Invalid JSON leaves existing presets untouched
+        await triggerImportText("{ not valid json");
+        assert.ok(env.byId.get("toast").textContent.includes("Invalid JSON format"));
+        assert.deepStrictEqual(
+            env.byId.get("mod-presets-bar").children.map(c => c.children[0].textContent),
+            ["NM-NF", "DT1.2", "TB"]
+        );
+
+        // Invalid mod acronym leaves existing presets untouched
+        await triggerImportText(JSON.stringify([{ name: "BadMod", required: "ZZZ", allowed: "", freestyle: false }]));
+        assert.ok(env.byId.get("toast").textContent.includes("BadMod"));
+        assert.deepStrictEqual(
+            env.byId.get("mod-presets-bar").children.map(c => c.children[0].textContent),
+            ["NM-NF", "DT1.2", "TB"]
+        );
+
+        // Plain array format also imports cleanly
+        await triggerImportText(JSON.stringify([
+            { name: "HD-NF", required: "NF HD", allowed: "", freestyle: false }
+        ]));
+        assert.deepStrictEqual(
+            env.byId.get("mod-presets-bar").children.map(c => c.children[0].textContent),
+            ["HD-NF"]
+        );
+        assert.strictEqual(env.byId.get("toast").textContent, "Imported 1 mod preset!");
+
+        // Restore defaults for clean state
+        await env.byId.get("custom-preset-reset").click();
+        env.apiState.makeRoomImpl = null;
     });
 });
