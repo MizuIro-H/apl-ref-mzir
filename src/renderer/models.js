@@ -69,6 +69,12 @@ export class Room {
         this.chat_channel_id = resp.chat_channel_id
         this.msg_history = []
         this.sent_history = []
+        this.chat_draft = ''
+        this.score_contexts = {}
+        this.current_match = null
+        this.score_status = ''
+        this.score_pending = false
+        this.score_order_uncertain = false
         this.history_loaded = false
         this.name = resp.name
         this.password = resp.password
@@ -98,24 +104,7 @@ export class Room {
         }
 
         this.fetchChannelMessages(true)
-        let latestPlayed = null
-        for (const item of resp.playlist) {
-            if (item.was_played) {
-                this.played_playlist_items[item.id] = item
-                const prevTime = Date.parse(latestPlayed?.played_at) || 0
-                const curTime = Date.parse(item.played_at) || 0
-                if (
-                    !latestPlayed ||
-                    (curTime > 0 && curTime >= prevTime) ||
-                    (curTime === 0 && prevTime === 0 && item.id > latestPlayed.id)
-                ) {
-                    latestPlayed = item
-                }
-            } else {
-                this.playlistItems[item.id] = item
-            }
-        }
-        if (latestPlayed) this.last_completed_playlist_id = latestPlayed.id
+        this.syncPlaylist(resp.playlist)
         this.mode = this.updateMode()
         this.max_participants = resp.max_participants || null
         this.player_slots = resp.state.slots ?? resp.players.map(p => p.user_id)
@@ -178,6 +167,12 @@ export class Room {
         room.played_playlist_items = structuredClone(snapshot.played_playlist_items ?? {})
         room.last_completed_playlist_id = snapshot.last_completed_playlist_id ?? null
         room.known_teams = { ...(snapshot.known_teams ?? {}) }
+        room.chat_draft = snapshot.chat_draft ?? ''
+        room.score_contexts = structuredClone(snapshot.score_contexts ?? {})
+        room.current_match = structuredClone(snapshot.current_match ?? null)
+        room.score_status = snapshot.score_status ?? ''
+        room.score_pending = Boolean(snapshot.score_pending)
+        room.score_order_uncertain = Boolean(snapshot.score_order_uncertain)
         room.last_scores = snapshot.last_scores ? structuredClone(snapshot.last_scores) : null
         room.msg_history = Array.isArray(snapshot.msg_history) ? structuredClone(snapshot.msg_history) : []
         room.sent_history = Array.isArray(snapshot.sent_history) ? [...snapshot.sent_history] : []
@@ -288,6 +283,12 @@ export class Room {
             last_scores: this.last_scores ? structuredClone(this.last_scores) : null,
             msg_history: structuredClone(this.msg_history),
             sent_history: [...this.sent_history],
+            chat_draft: this.chat_draft,
+            score_contexts: structuredClone(this.score_contexts),
+            current_match: structuredClone(this.current_match),
+            score_status: this.score_status,
+            score_pending: this.score_pending,
+            score_order_uncertain: this.score_order_uncertain,
             history_loaded: this.history_loaded,
             timer_end_at: this.timer_end_at,
             server_countdowns: Array.from(this.server_countdowns.values()).map(cd => ({ ...cd })),
@@ -337,33 +338,61 @@ export class Room {
         })
     }
 
+    captureScoreContext() {
+        const players = Object.values(this.players)
+        const teams = { ...this.known_teams }
+        for (const player of players) teams[player.id] = player.team
+        return {
+            teams,
+            headToHead: this.type === "head_to_head",
+            expected: players.filter(p => ["playing", "finished_play"].includes(p.status)).length
+        }
+    }
+
+    finishScoreContext(id) {
+        const match = this.current_match
+        if (match && (match.id == null || match.id === id)) {
+            const context = match.context
+            context.expected = Math.max(context.expected, this.captureScoreContext().expected)
+            context.hasStartingTeams = true
+            this.score_contexts[id] = context
+            this.current_match = null
+        }
+    }
+
+    syncPlaylist(playlist) {
+        this.playlistItems = {}
+        const previous = this.last_completed_playlist_id
+        for (const item of playlist) {
+            if (item.was_played) this.played_playlist_items[item.id] = item
+            else this.playlistItems[item.id] = item
+        }
+        // IDs follow creation order. Only a later play time supersedes a known finish.
+        let latest = this.played_playlist_items[previous]
+        for (const item of playlist) {
+            if (!item.was_played) continue
+            const time = Date.parse(item.played_at) || 0
+            const best = Date.parse(latest?.played_at) || 0
+            if (time > best || (previous == null && time === best && (!latest || item.id > latest.id))) {
+                latest = item
+            }
+        }
+        if (latest) this.last_completed_playlist_id = latest.id
+        // A rejoin may contain several completed maps without a reliable play order.
+        this.score_order_uncertain = playlist.some(item => item.was_played &&
+            item.id !== this.last_completed_playlist_id &&
+            (!Date.parse(item.played_at) || !Date.parse(latest?.played_at) ||
+                Date.parse(item.played_at) === Date.parse(latest.played_at)))
+    }
+
     syncFromJoinResponse(resp) {
         this.chat_channel_id = resp.chat_channel_id ?? this.chat_channel_id
         this.name = resp.name
         this.password = resp.password
-        this.playlistItems = {}
-        const hadCompletedId = this.last_completed_playlist_id != null
-        let fallbackLatestPlayed = null
-        for (const item of resp.playlist) {
-            if (item.was_played) {
-                this.played_playlist_items[item.id] = item
-                if (!hadCompletedId) {
-                    const prevTime = Date.parse(fallbackLatestPlayed?.played_at) || 0
-                    const curTime = Date.parse(item.played_at) || 0
-                    if (
-                        !fallbackLatestPlayed ||
-                        (curTime > 0 && curTime >= prevTime) ||
-                        (curTime === 0 && prevTime === 0 && item.id > fallbackLatestPlayed.id)
-                    ) {
-                        fallbackLatestPlayed = item
-                    }
-                }
-            } else {
-                this.playlistItems[item.id] = item
-            }
-        }
-        if (!hadCompletedId && fallbackLatestPlayed) {
-            this.last_completed_playlist_id = fallbackLatestPlayed.id
+        this.syncPlaylist(resp.playlist)
+        const matchId = this.current_match?.id
+        if (matchId != null && this.played_playlist_items[matchId]) {
+            this.finishScoreContext(matchId)
         }
         this.mode = this.updateMode()
         this.max_participants = resp.max_participants || null
@@ -1330,12 +1359,17 @@ export class EventQueue {
                 case "MatchStarted": {
                     this.room.stopServerCountdown(null, { type: "match_start" })
                     this.room.status = "Playing"
+                    this.room.current_match = {
+                        id: data.playlist_item_id ?? Object.values(this.room.playlistItems).find(item => item.order === 0)?.id ?? null,
+                        context: this.room.captureScoreContext()
+                    }
                     for (const player of Object.values(this.room.players)) {
                         this.room.known_teams[player.id] = player.team
                     }
                 } break;
                 case "MatchAborted": {
                     this.room.stopServerCountdown(null, { type: "match_start" })
+                    this.room.current_match = null
                     this.room.status = "Aborted"
                     this.room.sendNotification("aborted")
                 } break;

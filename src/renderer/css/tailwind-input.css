@@ -698,3 +698,28 @@ input[type="number"]:disabled {
 .tab-item.tab-dragging {
   opacity: 0.5;
 }
+
+.score-value:enabled {
+  position: relative;
+  cursor: pointer;
+}
+
+.score-value:enabled:hover, .score-value:focus-visible {
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+}
+
+.score-value.copied::after {
+  content: "✓";
+  position: absolute;
+  top: 0;
+  right: -0.7rem;
+  color: #16a34a;
+  font: bold 12px/1 system-ui;
+  pointer-events: none;
+}
+
+#score-copy-menu button:disabled {
+  cursor: default;
+  opacity: 0.5;
+}

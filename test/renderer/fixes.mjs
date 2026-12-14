@@ -228,7 +228,7 @@ function setupEnvironment() {
         "custom-preset-required", "custom-preset-allowed", "custom-preset-freestyle",
         "custom-preset-save", "custom-preset-cancel", "custom-preset-reset",
         "custom-preset-import", "custom-preset-export", "custom-preset-import-file",
-        "copy-scores-btn",
+        "copy-scores-btn", "score-status", "score-copy-menu", "copy-team-scores", "copy-team-pp",
         "update-banner", "update-banner-text", "update-banner-download", "update-banner-dismiss"
     ];
     for (const id of ids) reg(makeEl("div", id));
@@ -1155,6 +1155,7 @@ describe("apl-ref regression fixes", async () => {
         assert.strictEqual(env.sentCommands[0][0], "Reconnect");
         assert.strictEqual(window.rooms()[103].name, "Room 103 Force Refreshed");
         assert.strictEqual(window.rooms()[103].last_completed_playlist_id, 603);
+        assert.match(env.byId.get("score-status").textContent, /Check play order.*603/);
         assert.strictEqual(window.rooms()[103].last_scores.red_total, 888888);
         assert.strictEqual(env.root.querySelectorAll(".score")[0].querySelector(".score-player-pp").textContent, "410.200 pp");
 
@@ -1732,5 +1733,198 @@ describe("apl-ref regression fixes", async () => {
         // Restore defaults for clean state
         await env.byId.get("custom-preset-reset").click();
         env.apiState.makeRoomImpl = null;
+    });
+    async function openTestRoom(id) {
+        env.apiState.joinResponses[id] = { success: true, data: makeRoomResponse(id) };
+        window.switchRoom(id);
+        await env.flush();
+        return window.rooms()[id];
+    }
+
+    const resultRows = [
+        { user_id: 10, total_score: 700000, pp: 200 },
+        { user_id: 20, total_score: 600000, pp: 220 }
+    ];
+    async function finish(id, item, rows = resultRows) {
+        env.apiState.scoresResponses[id + ":" + item] = { success: true, data: { scores: rows } };
+        env.emitEvent("MatchCompleted", { room_id: id, playlist_item_id: item });
+        await env.flush();
+    }
+
+    it("isolates unsent commands across rooms and Home", async () => {
+        await openTestRoom(401);
+        const input = env.byId.get("chat-input");
+        input.value = "!mp abort";
+        await input.dispatch("input");
+        await openTestRoom(402);
+        assert.equal(input.value, "");
+        input.value = "other draft";
+        await env.byId.get("home-button").click();
+        window.switchRoom(401);
+        assert.equal(input.value, "!mp abort");
+        window.switchRoom(402);
+        assert.equal(input.value, "other draft");
+    });
+
+    it("uses played_at to recover a missed finish even with a lower id", async () => {
+        const r = await openTestRoom(403);
+        await finish(403, 903);
+        const data = makeRoomResponse(403);
+        data.playlist = [902, 903].map(id => ({ ...data.playlist[0], id, was_played: true,
+            played_at: id === 902 ? "2026-12-14T09:05:00Z" : "2026-12-14T09:00:00Z" }));
+        env.apiState.scoresResponses["403:902"] = { success: true, data: { scores: resultRows.slice(1) } };
+        await env.emitRoomSynced({ roomId: 403, success: true, data });
+        assert.equal(r.last_completed_playlist_id, 902);
+        assert.equal(r.last_scores.red_total, 0);
+        assert.match(env.byId.get("score-status").textContent, /Starting teams unverified/);
+        await env.byId.get("copy-scores-btn").click();
+        assert.match(env.clipboardWrites.at(-1), /Starting teams unverified/);
+    });
+
+    it("keeps the match roster through team changes and refresh", async () => {
+        const r = await openTestRoom(404);
+        env.emitEvent("MatchStarted", { room_id: 404, playlist_item_id: 904 });
+        await env.flush();
+        const data = makeRoomResponse(404);
+        for (const player of data.players) {
+            player.team = player.team === "red" ? "blue" : "red";
+            env.emitEvent("UserTeamChanged", { room_id: 404, ...player });
+        }
+        await env.flush();
+        await finish(404, 904);
+        assert.equal(r.last_scores.red_total, 700000);
+        data.playlist[0].was_played = true;
+        await env.emitRoomSynced({ roomId: 404, success: true, data });
+        assert.equal(r.last_scores.red_total, 700000);
+    });
+
+    it("blocks stale copies while loading and after a failed score request", async () => {
+        const r = await openTestRoom(405);
+        await finish(405, 905);
+        const before = env.clipboardWrites.length;
+        env.apiState.scoresResponses["405:906"] = { success: false, error: "offline" };
+        env.emitEvent("MatchCompleted", { room_id: 405, playlist_item_id: 906 });
+        await env.byId.get("copy-scores-btn").click();
+        await env.flush();
+        await env.byId.get("copy-scores-btn").click();
+        assert.equal(env.clipboardWrites.length, before);
+        assert.equal(r.last_scores, null);
+        assert.match(env.byId.get("score-status").textContent, /failed/i);
+    });
+
+    it("never presents a partial PP sum as a team total", async () => {
+        const r = await openTestRoom(406);
+        r.known_teams[30] = "red";
+        await finish(406, 906, [...resultRows, { user_id: 30, total_score: 500000, pp: null }]);
+        assert.equal(r.last_scores.red_pp_total, null);
+        assert.equal(r.last_scores.blue_pp_total, 220);
+        assert.match(env.byId.get("score-status").textContent, /PP incomplete/i);
+        await env.byId.get("copy-scores-btn").click();
+        assert.match(env.clipboardWrites.at(-1), /PP incomplete/i);
+    });
+    it("recovers the starting teams when the finish event was missed offline", async () => {
+        const r = await openTestRoom(407);
+        env.emitEvent("MatchStarted", { room_id: 407 });
+        await env.flush();
+        const data = makeRoomResponse(407);
+        data.playlist[0].was_played = true;
+        data.playlist[0].played_at = "2026-12-14T10:00:00Z";
+        data.players[0].team = "blue";
+        data.players[1].team = "red";
+        env.apiState.scoresResponses["407:907"] = { success: true, data: { scores: resultRows } };
+        await env.emitRoomSynced({ roomId: 407, success: true, data });
+        assert.equal(r.last_scores.red_total, 700000);
+        assert.equal(r.last_scores.blue_total, 600000);
+        assert.equal(env.byId.get("score-status").textContent, "");
+    });
+
+    it("resumes pending scores and restores the draft after a window transfer", async () => {
+        await openTestRoom(408);
+        env.emitEvent("MatchStarted", { room_id: 408, playlist_item_id: 908 });
+        await env.flush();
+        const original = window.api.api.GetScores;
+        let resolveOld;
+        try {
+            window.api.api.GetScores = () => new Promise(resolve => { resolveOld = resolve; });
+            env.byId.get("chat-input").value = "room 408 only";
+            env.emitEvent("MatchCompleted", { room_id: 408, playlist_item_id: 908 });
+            await env.flush();
+            await window.detachRoomById(408);
+            assert.notEqual(env.byId.get("chat-input").value, "room 408 only");
+            const snapshot = env.windowCalls.find(c => c[0] === "DetachRoom" && c[1] === 408)[2];
+            window.api.api.GetScores = original;
+            env.apiState.scoresResponses["408:908"] = { success: true, data: { scores: resultRows } };
+            await env.emitRoomReattached({ roomId: 408, snapshot });
+            resolveOld({ success: true, data: { scores: [] } });
+            await env.flush();
+            assert.equal(env.byId.get("chat-input").value, "room 408 only");
+            assert.equal(window.room().last_scores.red_total, 700000);
+            assert.equal(env.byId.get("score-status").textContent, "");
+        } finally {
+            window.api.api.GetScores = original;
+        }
+    });
+    it("copies raw scores and displayed PP in red-blue order without moving totals", async () => {
+        await openTestRoom(409);
+        await finish(409, 909, [
+            { user_id: 10, total_score: 1234567, pp: 123.4501, pp_calculated: true },
+            { user_id: 20, total_score: 0, pp: 1000.126 }
+        ]);
+        const [red, blue] = env.root.querySelectorAll(".score");
+        const start = env.clipboardWrites.length;
+        const total = red.querySelector(".score-team-total");
+        await total.click();
+        assert.ok(total.classList.contains("copied"));
+        await red.querySelector(".score-team-pp").click();
+        await blue.querySelector(".score-player-score").click();
+        await blue.querySelector(".score-player-pp").click();
+        await env.byId.get("copy-team-scores").click();
+        await env.byId.get("copy-team-pp").click();
+        assert.deepEqual(env.clipboardWrites.slice(start), [
+            "1234567", "123.450", "0", "1000.13", "1234567\t0", "123.450\t1000.13"
+        ]);
+        const oldPlayer = red.querySelector(".score-player-score");
+        await openTestRoom(410);
+        await oldPlayer.click();
+        await total.click();
+        await env.byId.get("copy-team-scores").click();
+        assert.equal(env.clipboardWrites.length, start + 6);
+    });
+
+    it("allows score-only copying with missing PP and blocks incomplete team totals", async () => {
+        const r = await openTestRoom(411);
+        await finish(411, 911, [{ ...resultRows[0], pp: null }, resultRows[1]]);
+        const red = env.root.querySelectorAll(".score")[0];
+        const start = env.clipboardWrites.length;
+        await red.querySelector(".score-team-pp").click();
+        await red.querySelector(".score-player-pp").click();
+        await env.byId.get("copy-team-pp").click();
+        await env.byId.get("copy-team-scores").click();
+        assert.deepEqual(env.clipboardWrites.slice(start), ["700000\t600000"]);
+        r.players[10].status = r.players[20].status = "playing";
+        await finish(411, 912, [resultRows[0]]);
+        await red.querySelector(".score-team-total").click();
+        await red.querySelector(".score-team-pp").click();
+        assert.equal(env.clipboardWrites.length, start + 1);
+    });
+
+    it("copies individual numbers for head-to-head and handles clipboard failure", async () => {
+        const r = await openTestRoom(412);
+        r.type = "head_to_head";
+        await finish(412, 912);
+        const solo = env.root.querySelector(".score-players-solo");
+        const start = env.clipboardWrites.length;
+        await solo.querySelector(".score-player-score").click();
+        await solo.querySelector(".score-player-pp").click();
+        assert.deepEqual(env.clipboardWrites.slice(start), ["700000", "200.000"]);
+        assert.ok(env.byId.get("copy-team-scores").hidden);
+        const original = navigator.clipboard.writeText;
+        try {
+            navigator.clipboard.writeText = async () => { throw new Error("clipboard unavailable"); };
+            await solo.querySelector(".score-player-score").click();
+            assert.match(env.byId.get("toast").textContent, /Failed to copy/);
+        } finally {
+            navigator.clipboard.writeText = original;
+        }
     });
 });

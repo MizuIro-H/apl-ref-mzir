@@ -190,11 +190,17 @@ function recordSentHistory(targetRoom, text) {
 
 function showRoom(targetRoom) {
     const switchedRoom = room !== targetRoom
-    if (room != undefined && switchedRoom) room.active = false
+    if (room && switchedRoom) {
+        room.chat_draft = chatInputEl.value
+        room.active = false
+    }
     room = targetRoom
     room.active = true
     desiredRoomId = room.id
-    if (switchedRoom) resetChatHistoryNav()
+    if (switchedRoom) {
+        resetChatHistoryNav()
+        chatInputEl.value = room.chat_draft
+    }
     hideRoomCreation()
     room.showRoomActions()
     setActiveEventRoom(room.id)
@@ -262,6 +268,15 @@ if (typeof window.addEventListener === 'function') {
 
 // ── 独立窗口模式初始化与 Tab 拆合 ───────────────────────────────────────────
 
+function restoreRoom(snapshot) {
+    const restored = Room.fromSnapshot(snapshot, { autoShow: false })
+    rooms[restored.id] = restored
+    attachEventQueue(restored)
+    reportMainOpenRooms()
+    showRoom(restored)
+    if (restored.score_pending) addScore(restored.id, restored.last_completed_playlist_id)
+}
+
 async function dockCurrentRoom() {
     if (!IS_DETACHED_WINDOW || dockingInProgress) return
     dockingInProgress = true
@@ -270,6 +285,7 @@ async function dockCurrentRoom() {
         let snapshot = null
         if (target) {
             target.pauseTimersForTransfer()
+            target.chat_draft = chatInputEl.value
             snapshot = target.serialize()
             delete rooms[target.id]
             room = null
@@ -303,6 +319,7 @@ async function detachRoomById(id, bounds = null) {
         const prevTimerEndAt = target.timer_end_at
         const prevServerCountdowns = Array.from(target.server_countdowns.values()).map(cd => ({ ...cd }))
         target.pauseTimersForTransfer()
+        if (wasActive) target.chat_draft = chatInputEl.value
         const snapshot = target.serialize()
         const res = await window.api.windows.DetachRoom(numId, snapshot, bounds)
         if (!res?.success) {
@@ -355,10 +372,7 @@ if (IS_DETACHED_WINDOW) {
         const res = await window.api.windows?.ConsumeDetachedSnapshot?.(DETACHED_ROOM_ID)
         const snapshot = res?.success ? res.data : null
         if (snapshot) {
-            const restored = Room.fromSnapshot(snapshot, { autoShow: false })
-            rooms[restored.id] = restored
-            attachEventQueue(restored)
-            showRoom(restored)
+            restoreRoom(snapshot)
         } else if (window.api.windows?.ForceRefreshAllRooms) {
             const refreshRes = await window.api.windows.ForceRefreshAllRooms(DETACHED_ROOM_ID)
             const roomResult = refreshRes?.data?.roomResult
@@ -383,11 +397,7 @@ if (IS_DETACHED_WINDOW) {
     })
     window.api.windows?.onRoomReattached?.(async ({ roomId, snapshot }) => {
         if (snapshot) {
-            const restored = Room.fromSnapshot(snapshot, { autoShow: false })
-            rooms[restored.id] = restored
-            attachEventQueue(restored)
-            reportMainOpenRooms()
-            showRoom(restored)
+            restoreRoom(snapshot)
         } else if (rooms[roomId]) {
             showRoom(rooms[roomId])
         } else if (window.api.windows?.ForceRefreshAllRooms) {
@@ -495,9 +505,6 @@ document.getElementById('refresh-room-btn').addEventListener('click', async () =
             return
         }
         await rejoinOpenRooms()
-        if (rooms[target.id]?.last_completed_playlist_id != null) {
-            await addScore(target.id, rooms[target.id].last_completed_playlist_id, { allowRetry: false })
-        }
         refreshRoomList()
         showToast("Room refreshed!")
     } finally {
@@ -1004,6 +1011,7 @@ function formatPP(pp, estimated = false) {
  */
 function formatScoresForClipboard(lastScores) {
     if (!lastScores) return null
+    const warning = lastScores.warning ? lastScores.warning + '\n' : ''
     const fmtEntry = (entry) => {
         const scoreStr = Number(entry.score ?? 0).toLocaleString()
         const hasPP = typeof entry.pp === 'number' && Number.isFinite(entry.pp)
@@ -1015,7 +1023,7 @@ function formatScoresForClipboard(lastScores) {
     if (lastScores.head_to_head) {
         const solo = Array.isArray(lastScores.solo) ? lastScores.solo : []
         if (solo.length === 0) return null
-        return solo.map((entry, idx) => `${idx + 1}. ${fmtEntry(entry)}`).join('\n')
+        return warning + solo.map((entry, idx) => `${idx + 1}. ${fmtEntry(entry)}`).join('\n')
     }
 
     const red = Array.isArray(lastScores.red) ? lastScores.red : []
@@ -1046,11 +1054,73 @@ function formatScoresForClipboard(lastScores) {
             ...unknown.map(entry => `- ${fmtEntry(entry)}`)
         ].join('\n'))
     }
-    return sections.join('\n\n')
+    return warning + sections.join('\n\n')
+}
+
+const copyMenu = document.getElementById('score-copy-menu')
+document.addEventListener('click', event => {
+    if (copyMenu.open && !copyMenu.contains(event.target)) copyMenu.open = false
+})
+copyMenu.addEventListener('keydown', event => {
+    if (event.key === 'Escape') copyMenu.open = false
+})
+
+function currentScores() {
+    const saved = room?.last_scores
+    if (!room?.active || (saved?.playlist_id != null && saved.playlist_id !== room.last_completed_playlist_id)) return null
+    return saved
+}
+
+function numericText(value, pp) {
+    if (!Number.isFinite(value)) return null
+    return pp ? formatPP(value).replace(/ pp$/, '') : String(value)
+}
+
+function setCopyValue(el, text, title = '') {
+    const saved = room?.last_scores
+    el.disabled = text == null
+    el.title = text == null ? '' : [title, 'Copy ' + text].filter(Boolean).join(' · ')
+    el.classList.remove('copied')
+    el.onclick = text == null ? null : async () => {
+        copyMenu.open = false
+        if (!saved || saved !== currentScores()) return
+        try {
+            await navigator.clipboard.writeText(text)
+        } catch {
+            showToast('Failed to copy value.')
+            return
+        }
+        if (saved !== currentScores()) return
+        if (text.includes('\t')) {
+            showToast('Copied red → blue: ' + text.replace('\t', ' / '), 1400)
+        } else {
+            el.classList.add('copied')
+            clearTimeout(el.copyTimeout)
+            el.copyTimeout = setTimeout(() => el.classList.remove('copied'), 900)
+        }
+    }
+}
+
+function setScoreDisplay(el, score, available = true) {
+    el.textContent = Number.isFinite(score) ? score.toLocaleString() : '-'
+    setCopyValue(el, available ? numericText(score, false) : null)
+}
+
+function setTeamCopy(saved) {
+    copyMenu.open = false
+    const available = saved && !saved.head_to_head && !saved.incomplete && saved.red.length && saved.blue.length
+    for (const pp of [false, true]) {
+        const button = document.getElementById(pp ? 'copy-team-pp' : 'copy-team-scores')
+        button.hidden = !saved || saved.head_to_head
+        const red = available ? numericText(pp ? saved.red_pp_total : saved.red_total, pp) : null
+        const blue = available ? numericText(pp ? saved.blue_pp_total : saved.blue_total, pp) : null
+        setCopyValue(button, red != null && blue != null ? red + '\t' + blue : null)
+    }
 }
 
 document.getElementById('copy-scores-btn')?.addEventListener('click', async () => {
-    const text = formatScoresForClipboard(room?.last_scores)
+    copyMenu.open = false
+    const text = formatScoresForClipboard(currentScores())
     if (!text) {
         showToast('No scores to copy.')
         return
@@ -1063,16 +1133,11 @@ document.getElementById('copy-scores-btn')?.addEventListener('click', async () =
     }
 })
 
-function setPPDisplay(el, pp, estimated = false) {
+function setPPDisplay(el, pp, estimated = false, available = true) {
     if (!el) return
     el.textContent = formatPP(pp, estimated)
-    if (typeof pp === 'number' && Number.isFinite(pp)) {
-        el.title = estimated
-            ? 'Calculated locally via rosu-pp (server PP unavailable)'
-            : 'Official osu! server PP'
-    } else {
-        el.title = ''
-    }
+    const source = estimated ? 'Calculated locally via rosu-pp (server PP unavailable)' : 'Official osu! server PP'
+    setCopyValue(el, available ? numericText(pp, true) : null, source)
 }
 
 function addSoloScore(username, score, pp = null, ppEstimated = false) {
@@ -1080,7 +1145,7 @@ function addSoloScore(username, score, pp = null, ppEstimated = false) {
     const clone = template.content.cloneNode(true)
 
     clone.querySelector('.score-player-name').textContent = username
-    clone.querySelector('.score-player-score').textContent = Number(score).toLocaleString()
+    setScoreDisplay(clone.querySelector('.score-player-score'), score)
     setPPDisplay(clone.querySelector('.score-player-pp'), pp, ppEstimated)
 
     const soloWrap = document.querySelector(".score-players-solo")
@@ -1101,7 +1166,7 @@ function addTeamSoloScore(username, score, team, pp = null, ppEstimated = false)
     const ppEl = clone.querySelector('.score-player-pp')
 
     nameEl.textContent = username
-    scoreEl.textContent = Number(score).toLocaleString()
+    setScoreDisplay(scoreEl, score)
     setPPDisplay(ppEl, pp, ppEstimated)
 
     // 蓝队按中轴线与红队镜像对称：PP（靠中轴）→ 分数 → 用户名（最右）
@@ -1146,18 +1211,19 @@ function removeAllScores() {
     const team_div = document.querySelectorAll(".score")
     for (const team of team_div) {
         team.querySelector('.score-players').innerHTML = ""
-        team.querySelector('.score-team-total').textContent = ""
-        const teamPPEl = team.querySelector('.score-team-pp')
-        if (teamPPEl) {
-            teamPPEl.textContent = ""
-            teamPPEl.title = ""
+        for (const selector of ['.score-team-total', '.score-team-pp']) {
+            const el = team.querySelector(selector)
+            el.textContent = ''
+            setCopyValue(el, null)
         }
     }
 }
 
 function renderRoomScores(targetRoom) {
     removeAllScores()
+    setTeamCopy(targetRoom?.last_scores)
     if (!targetRoom) return
+    document.getElementById('score-status').textContent = targetRoom.score_status
     const saved = targetRoom.last_scores
     if (!saved) {
         scoreMode(targetRoom.type == "head_to_head")
@@ -1179,57 +1245,55 @@ function renderRoomScores(targetRoom) {
             addSoloScore(`${entry.username} (unknown team)`, entry.score, entry.pp, Boolean(entry.pp_calculated))
         }
         const teams = document.querySelectorAll(".score")
-        teams[0].querySelector('.score-team-total').textContent = saved.red_total.toLocaleString()
-        teams[1].querySelector('.score-team-total').textContent = saved.blue_total.toLocaleString()
-        setPPDisplay(teams[0].querySelector('.score-team-pp'), saved.red_pp_total, Boolean(saved.red_pp_estimated))
-        setPPDisplay(teams[1].querySelector('.score-team-pp'), saved.blue_pp_total, Boolean(saved.blue_pp_estimated))
+        for (const [index, side] of ['red', 'blue'].entries()) {
+            const available = !saved.incomplete && saved[side].length > 0
+            setScoreDisplay(teams[index].querySelector('.score-team-total'), saved[side + '_total'], available)
+            setPPDisplay(teams[index].querySelector('.score-team-pp'), saved[side + '_pp_total'], saved[side + '_pp_estimated'], available)
+        }
     }
 }
 
-async function addScore(room_id, playlist_id, {
-    allowRetry = true,
-    teamSnapshot: providedTeamSnapshot = null,
-    head_to_head: providedHeadToHead = null,
-    expectedPlayers: providedExpectedPlayers = null
-} = {}) {
+async function addScore(room_id, playlist_id, { allowRetry = true } = {}) {
     const targetRoom = rooms[room_id]
-    if (!targetRoom) return
+    if (!targetRoom || playlist_id == null) return
     targetRoom.last_completed_playlist_id = playlist_id
     const gen = ++targetRoom.score_generation
-    const head_to_head = providedHeadToHead ?? (targetRoom.type == "head_to_head")
-    let teamSnapshot = providedTeamSnapshot
-    if (!teamSnapshot) {
-        teamSnapshot = { ...targetRoom.known_teams }
-        for (const player of Object.values(targetRoom.players)) {
-            teamSnapshot[player.id] = player.team
-        }
+    const context = targetRoom.score_contexts[playlist_id] ??= targetRoom.captureScoreContext()
+    const { teams: teamSnapshot, headToHead: head_to_head, expected: expectedPlayers } = context
+    targetRoom.last_scores = null
+    targetRoom.score_pending = true
+    targetRoom.score_status = 'Loading scores…'
+    if (targetRoom.active) renderRoomScores(targetRoom)
+
+    const isCurrent = () => rooms[room_id] === targetRoom && targetRoom.score_generation === gen &&
+        targetRoom.last_completed_playlist_id === playlist_id
+    const retry = () => {
+        if (!allowRetry) return
+        targetRoom.score_pending = true
+        setTimeout(() => {
+            if (isCurrent()) addScore(room_id, playlist_id, { allowRetry: false })
+        }, 2000)
     }
-    const expectedPlayers = providedExpectedPlayers ?? Object.values(targetRoom.players).filter(
-        p => p.status === 'playing' || p.status === 'finished_play'
-    ).length
     const playlistItem = targetRoom.played_playlist_items?.[playlist_id] ?? targetRoom.playlistItems?.[playlist_id]
     const fallbackBeatmapId = playlistItem?.beatmap_id ?? null
     const fallbackRulesetId = playlistItem?.ruleset_id ?? targetRoom.mode ?? 0
 
-    const res = await window.api.api.GetScores(room_id, playlist_id, fallbackBeatmapId, fallbackRulesetId)
-    if (gen !== targetRoom.score_generation) return
+    let res
+    try {
+        res = await window.api.api.GetScores(room_id, playlist_id, fallbackBeatmapId, fallbackRulesetId)
+    } catch (error) {
+        res = { success: false, error: error.message }
+    }
+    if (!isCurrent()) return
+    targetRoom.score_pending = false
     const scores = res?.data
     log.info(`Got scores from room ${room_id} and playlist ${playlist_id}`)
     console.log(scores)
     if (!res?.success || !scores || scores.error != null || !Array.isArray(scores.scores)) {
         logEvent('GetScores', scores ?? res?.error ?? 'Failed to fetch scores', room_id)
-        if (allowRetry) {
-            setTimeout(() => {
-                if (rooms[room_id] === targetRoom && targetRoom.score_generation === gen) {
-                    addScore(room_id, playlist_id, {
-                        allowRetry: false,
-                        teamSnapshot,
-                        head_to_head,
-                        expectedPlayers
-                    })
-                }
-            }, 2000)
-        }
+        targetRoom.score_status = allowRetry ? 'Score request failed. Retrying…' : 'Score request failed. Refresh to retry.'
+        if (targetRoom.active) renderRoomScores(targetRoom)
+        retry()
         return
     }
 
@@ -1242,8 +1306,6 @@ async function addScore(room_id, playlist_id, {
     let blue_total = 0
     let red_pp_sum = 0
     let blue_pp_sum = 0
-    let red_has_pp = false
-    let blue_has_pp = false
     let red_pp_estimated = false
     let blue_pp_estimated = false
 
@@ -1259,7 +1321,6 @@ async function addScore(room_id, playlist_id, {
                 red_total += score.total_score
                 if (pp != null) {
                     red_pp_sum += pp
-                    red_has_pp = true
                     if (pp_calculated) red_pp_estimated = true
                 }
                 red.push({ username, score: score.total_score, pp, pp_calculated })
@@ -1267,7 +1328,6 @@ async function addScore(room_id, playlist_id, {
                 blue_total += score.total_score
                 if (pp != null) {
                     blue_pp_sum += pp
-                    blue_has_pp = true
                     if (pp_calculated) blue_pp_estimated = true
                 }
                 blue.push({ username, score: score.total_score, pp, pp_calculated })
@@ -1277,7 +1337,19 @@ async function addScore(room_id, playlist_id, {
         }
     }
 
+    const missingScores = sortedScores.length === 0 || sortedScores.length < expectedPlayers
+    const warnings = []
+    if (missingScores) warnings.push(expectedPlayers ? 'Scores incomplete (' + sortedScores.length + '/' + expectedPlayers + ')' : 'No scores received')
+    if (targetRoom.score_order_uncertain) warnings.push('Check play order (playlist #' + playlist_id + ')')
+    if (!head_to_head && !context.hasStartingTeams) warnings.push('Starting teams unverified')
+    if (unknown.length) warnings.push('Unknown team')
+    if (sortedScores.some(score => !Number.isFinite(score.pp))) warnings.push('PP incomplete')
+    const warning = warnings.join(' · ')
+    targetRoom.score_status = warning
     targetRoom.last_scores = {
+        playlist_id,
+        warning,
+        incomplete: missingScores || unknown.length > 0 || sortedScores.some(score => !Number.isFinite(score.total_score)),
         head_to_head,
         solo,
         red,
@@ -1285,8 +1357,8 @@ async function addScore(room_id, playlist_id, {
         unknown,
         red_total,
         blue_total,
-        red_pp_total: red_has_pp ? red_pp_sum : null,
-        blue_pp_total: blue_has_pp ? blue_pp_sum : null,
+        red_pp_total: red.length && red.every(p => p.pp != null) ? red_pp_sum : null,
+        blue_pp_total: blue.length && blue.every(p => p.pp != null) ? blue_pp_sum : null,
         red_pp_estimated,
         blue_pp_estimated
     }
@@ -1294,18 +1366,7 @@ async function addScore(room_id, playlist_id, {
         renderRoomScores(targetRoom)
     }
 
-    if (allowRetry && (sortedScores.length === 0 || (expectedPlayers > 0 && sortedScores.length < expectedPlayers))) {
-        setTimeout(() => {
-            if (rooms[room_id] === targetRoom && targetRoom.score_generation === gen) {
-                addScore(room_id, playlist_id, {
-                    allowRetry: false,
-                    teamSnapshot,
-                    head_to_head,
-                    expectedPlayers
-                })
-            }
-        }, 2000)
-    }
+    if (missingScores) retry()
 }
 
 function int(id) { return parseInt(document.getElementById(id).value, 10) }
@@ -1333,6 +1394,8 @@ document.getElementById('home-button').addEventListener('click', async () => {
     desiredRoomId = null
     resetChatHistoryNav()
     if (room != undefined) {
+        room.chat_draft = chatInputEl.value
+        chatInputEl.value = ''
         room.hideUI()
         room = undefined
     }
@@ -1723,9 +1786,12 @@ async function rejoinOpenRooms() {
             const target = rooms[id]
             if (!target) continue
             const result = await osu.JoinRoom(id)
-            if (!rooms[id]) continue
+            if (rooms[id] !== target) continue
             if (result.success && result.data) {
-                rooms[id].syncFromJoinResponse(result.data)
+                target.syncFromJoinResponse(result.data)
+                if (target.last_completed_playlist_id != null) {
+                    await addScore(id, target.last_completed_playlist_id, { allowRetry: false })
+                }
             } else {
                 rooms[id].addSystemMsg(`Failed to rejoin room after reconnect: ${result.error ?? 'Unknown error'}`)
                 showToast(`Room ${id} failed to rejoin`)
@@ -1992,6 +2058,8 @@ function commandHandler(message) {
 // ── Event listeners ────────────────────────────────────────────────────────
 window.api.on.MatchCompleted(info => {
     if (info?.room_id == null || !rooms[info.room_id]) return
+    rooms[info.room_id].score_order_uncertain = false
+    rooms[info.room_id].finishScoreContext(info.playlist_item_id)
     addScore(info.room_id, info.playlist_item_id)
 })
 
