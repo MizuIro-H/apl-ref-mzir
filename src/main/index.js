@@ -1,7 +1,8 @@
 const { app, BrowserWindow, screen, shell } = require('electron')
 const path = require('path')
 const { RefereeClient, SPECTATOR_SERVER_URL } = require('../referee')
-const { setupIpcHandlers, setupWSEvents } = require('./ipc')
+const { refreshRooms } = require('./refresh')
+const { setupIpcHandlers, setupWSEvents, profiles } = require('./ipc')
 const { getAccessToken } = require('../auth')
 const { checkForUpdates } = require('./updater')
 const { version } = require('../../package.json')
@@ -20,6 +21,7 @@ const BROADCAST_CHANNELS = new Set([
 
 let mainWindow = null
 let refereeClient = null
+let chatConnection = null
 let appQuitting = false
 let latestUpdateInfo = null
 let updateCheckStarted = false
@@ -294,8 +296,22 @@ async function joinRoomDeduped(roomId) {
 }
 
 /**
- * 主进程统一顺序重加所有已打开的房间（主窗 + 拆出窗），避免多窗口重复 JoinRoom
+ * 同步结果只投递至持有该房间的窗口，拆窗还未就绪时先入队。
  */
+function deliverRoomSync(payload) {
+    const id = payload.roomId
+    const detached = detachedWindows.get(id)
+    if (detached && !detached.win.isDestroyed()) {
+        if (detached.ready) {
+            sendToWindow(detached.win, 'room-synced', payload)
+        } else {
+            detached.queuedEvents.push(['room-synced', payload])
+        }
+    } else {
+        sendToWindow(mainWindow, 'room-synced', payload)
+    }
+}
+
 async function rejoinAllOpenRooms(extraRoomId = null) {
     if (!refereeClient) return { synced: [] }
     if (rejoinAllPromise) return await rejoinAllPromise
@@ -315,16 +331,7 @@ async function rejoinAllOpenRooms(extraRoomId = null) {
                 payload = { roomId: id, success: false, error: err?.message ?? 'JoinRoom failed' }
             }
             synced.push(payload)
-            const detached = detachedWindows.get(id)
-            if (detached && !detached.win.isDestroyed()) {
-                if (detached.ready) {
-                    sendToWindow(detached.win, 'room-synced', payload)
-                } else {
-                    detached.queuedEvents.push(['room-synced', payload])
-                }
-            } else {
-                sendToWindow(mainWindow, 'room-synced', payload)
-            }
+            deliverRoomSync(payload)
         }
         sendToWindow(mainWindow, 'refresh-room-list')
         return { synced }
@@ -338,32 +345,28 @@ async function rejoinAllOpenRooms(extraRoomId = null) {
 }
 
 /**
- * 将断线重连与跨窗重加封装在同一把共享锁内，避免多窗口同时点击刷新互相打断
+ * 刷新未完成时拒绝重复点击，避免误用其他窗口的强刷范围。
  */
-async function forceRefreshAllRooms(requestingRoomId = null) {
-    if (!refereeClient) {
-        throw new Error('Referee client not initialized')
+async function forceRefreshAllRooms(requestingRoomId = null, options = {}) {
+    if (!refereeClient || !chatConnection) throw new Error('Client not initialized')
+    if (forceRefreshPromise) throw new Error('Refresh already in progress in another window')
+    forceRefreshPromise = (async () => {
+        if (rejoinAllPromise) await rejoinAllPromise
+        connectionGeneration++
+        inFlightJoins.clear()
+        return refreshRooms({
+            client: refereeClient, chat: chatConnection, profiles,
+            roomIds: [...mainOpenRoomIds, ...detachedWindows.keys()],
+            join: joinRoomDeduped,
+            deliver: deliverRoomSync,
+            publishList: ids => sendToWindow(mainWindow, 'refresh-room-list', ids)
+        }, requestingRoomId, options)
+    })()
+    try {
+        return await forceRefreshPromise
+    } finally {
+        forceRefreshPromise = null
     }
-    if (!forceRefreshPromise) {
-        forceRefreshPromise = (async () => {
-            connectionGeneration += 1
-            inFlightJoins.clear()
-            await refereeClient.reconnect()
-            return await rejoinAllOpenRooms(requestingRoomId)
-        })()
-        try {
-            const res = await forceRefreshPromise
-            const reqId = requestingRoomId != null ? Number(requestingRoomId) : null
-            const roomResult = reqId != null ? (res.synced.find(s => s.roomId === reqId) ?? null) : null
-            return { synced: res.synced, roomResult }
-        } finally {
-            forceRefreshPromise = null
-        }
-    }
-    const res = await forceRefreshPromise
-    const reqId = requestingRoomId != null ? Number(requestingRoomId) : null
-    const roomResult = reqId != null ? (res.synced.find(s => s.roomId === reqId) ?? null) : null
-    return { synced: res.synced, roomResult }
 }
 
 function scheduleUpdateCheck() {
@@ -499,8 +502,8 @@ async function initializeApp(accessToken) {
     app.on('window-all-closed', async () => {
         await cleanup()
     })
-    let ws_close = setupWSEvents(accessToken, sendToRenderer)
-    refereeClient = new RefereeClient(SPECTATOR_SERVER_URL, accessToken, sendToRenderer, ws_close)
+    chatConnection = setupWSEvents(accessToken, sendToRenderer)
+    refereeClient = new RefereeClient(SPECTATOR_SERVER_URL, accessToken, sendToRenderer, chatConnection.stop)
     refereeClient.callbacks.onAutoReconnected = () => {
         connectionGeneration += 1
         inFlightJoins.clear()
@@ -520,6 +523,7 @@ async function initializeApp(accessToken) {
 
 async function cleanup() {
     appQuitting = true
+    chatConnection?.stop()
     if (refereeClient) {
         await refereeClient.disconnect()
     }

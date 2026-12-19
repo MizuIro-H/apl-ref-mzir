@@ -385,9 +385,15 @@ export function confirmUI(title, body) {
     })
 }
 
-export async function refreshRoomList() {
-    const rooms_data = await osu.ListRooms()
-    let room_ids = rooms_data?.data?.room_ids ?? []
+let listGeneration = 0
+export async function refreshRoomList(ids) {
+    const generation = ++listGeneration
+    let room_ids = ids
+    if (!Array.isArray(room_ids)) {
+        const result = await osu.ListRooms()
+        room_ids = result?.data?.room_ids
+    }
+    if (generation !== listGeneration || !Array.isArray(room_ids)) return
     const tabsEl = document.getElementById("tabs")
     if (!tabsEl) return
     tabsEl.innerHTML = ""

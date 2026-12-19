@@ -124,7 +124,7 @@
       <div id="tabs" class="flex flex-1 min-w-0 self-stretch overflow-x-auto scrollbar-hover"></div>
       <div id="navbar-room-controls" class="shrink-0">
         <button id="dock-room-btn" type="button" class="hidden text-white bg-indigo-600 hover:bg-indigo-700 rounded px-3 py-1 text-sm cursor-pointer border-0 h-8 whitespace-nowrap flex items-center" title="Merge back to main window">↙ Dock</button>
-        <button id="refresh-room-btn" class="text-white bg-black/15 hover:bg-black/25 rounded px-3 py-1 text-sm cursor-pointer border-0 h-8 whitespace-nowrap flex items-center">↻ Refresh</button>
+        <button id="refresh-room-btn" title="Reconnect and sync all rooms. Shift + click to reload profiles for this room." class="text-white bg-black/15 hover:bg-black/25 rounded px-3 py-1 text-sm cursor-pointer border-0 h-8 whitespace-nowrap flex items-center">↻ Refresh</button>
         <button id="settings-trigger" class="text-white bg-black/15 hover:bg-black/25 rounded px-3 py-1 text-sm cursor-pointer border-0 h-8 whitespace-nowrap flex items-center">⚙ Settings</button>
         <button id="close-room-btn" class="text-white bg-red-700 hover:bg-red-800 rounded px-3 py-1 text-sm cursor-pointer border-0 h-8 whitespace-nowrap flex items-center">Close Room</button>
       </div>
@@ -347,7 +347,10 @@
 
       <!-- Room Setup -->
       <div class="flex-none bg-white dark:bg-gray-800 rounded-lg shadow p-5 mb-4" id="room-setup">
-        <h2 class="text-lg font-medium mb-3">Room Setup</h2>
+        <div class="flex items-center justify-between mb-3">
+          <h2 class="text-lg font-medium">Room Setup</h2>
+          <button id="refresh-home-btn" type="button" class="chat-toolbar-btn" title="Reconnect and sync all rooms. Shift + click to reload all profiles.">↻ Refresh</button>
+        </div>
 
         <p class="text-gray-600 dark:text-gray-400 text-sm mb-2">Make Room</p>
         <div class="flex flex-wrap gap-3 mb-3">

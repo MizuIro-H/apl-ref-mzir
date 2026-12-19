@@ -81,6 +81,7 @@ class RefereeClient {
             return { reconnected: true }
         } finally {
             this.manualReconnecting = false
+            if (!this.connected) this.scheduleReconnect()
         }
     }
     async connect() {

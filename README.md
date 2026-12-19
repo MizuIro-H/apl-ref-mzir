@@ -12,6 +12,7 @@ Personal enhanced fork of [applearon/apl-ref](https://github.com/applearon/apl-r
 
 ## Highlights (Fork Additions & Fixes)
 
+- **Refresh**: Use Refresh on Home or in a room to reconnect the referee service, check chat and sync all open rooms, including detached windows. Hold Shift on Home to clear the shared profile cache and reload all open rosters. Hold Shift in a room to reload just its players and referees. Existing names remain visible during reload.
 - **Player profiles**: Rooms and detached windows share an in-memory cache of up to 512 IDs, usernames and avatar URLs. Entries expire after 30 minutes for new requests. Roster lookups are batched, and each room tracks its own teams, status and mods.
 - **Multi-Window Tabs & Unread Alerts**: Pop room tabs out into standalone windows via button or drag, dock them back with `↙ Dock` (or by closing the detached window), with tiered unread indicators and a global mute toggle.
 - **Scores & Local Lazer PP**: Calculates per-play Lazer PP locally via an updated `rosu-pp` WASM build (2026 Q2 rework for osu!standard/catch/mania, including unranked maps, custom speed rates, Difficulty Adjust, and full-map failed plays), marks locally calculated PP with `~`, displays red/blue team total PP, mirrors team columns cleanly across the center axis, formats PP to up to 3 decimals / 6 significant digits, and lets referees click individual or team scores and PP to copy plain numbers. The Copy menu offers tab-separated red and blue totals or full results. Check any roster or play-order warnings before recording results.
@@ -36,7 +37,7 @@ npm start
 ## Testing & Linting
 
 ```bash
-node --test test/main/pp.mjs test/main/profiles.mjs test/main/updater.mjs test/renderer/mods.mjs test/renderer/fixes.mjs
+node --test test/main/pp.mjs test/main/profiles.mjs test/main/refresh.mjs test/main/updater.mjs test/renderer/mods.mjs test/renderer/fixes.mjs
 npx eslint src/ test/
 ```
 

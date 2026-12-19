@@ -408,16 +408,16 @@ if (IS_DETACHED_WINDOW) {
             }
         }
     })
-    window.api.windows?.onRefreshRoomList?.(() => {
-        refreshRoomList()
+    window.api.windows?.onRefreshRoomList?.((ids) => {
+        refreshRoomList(ids)
     })
 }
 
-window.api.windows?.onRoomSynced?.(async ({ roomId, success, data, error }) => {
+window.api.windows?.onRoomSynced?.(async ({ roomId, success, data, error, reloadProfiles }) => {
     const target = rooms[roomId]
     if (!target) return
     if (success && data) {
-        target.syncFromJoinResponse(data)
+        target.syncFromJoinResponse(data, reloadProfiles)
         if (target.last_completed_playlist_id != null) {
             await addScore(roomId, target.last_completed_playlist_id, { allowRetry: false })
         }
@@ -475,44 +475,44 @@ document.getElementById('room-badge').addEventListener('click', () => {
 
 let manualRefreshing = false
 
-document.getElementById('refresh-room-btn').addEventListener('click', async () => {
-    const target = room
-    if (!target) return
-    const btn = document.getElementById('refresh-room-btn')
-    if (btn.disabled) return
+async function refreshClient(target, hard) {
+    if (manualRefreshing) return
+    const btn = document.getElementById(target ? 'refresh-room-btn' : 'refresh-home-btn')
     btn.disabled = true
     btn.textContent = 'Refreshing…'
     manualRefreshing = true
     try {
         if (window.api.windows?.ForceRefreshAllRooms) {
-            const res = await window.api.windows.ForceRefreshAllRooms(target.id)
-            if (!res?.success) {
-                showToast(`Refresh failed: ${res?.error ?? "Reconnect failed"}`)
+            const ids = hard && target ? [...new Set([...Object.keys(target.players).map(Number), ...target.ref_ids])] : []
+            const result = await window.api.windows.ForceRefreshAllRooms(target?.id ?? null, { hard, ids })
+            if (!result?.success) throw new Error(result?.error ?? 'Reconnect failed')
+            const { issues = [], connected, chatConnected } = result.data
+            if (issues.length) {
+                const label = !connected && !chatConnected ? 'Refresh failed' : 'Partial refresh'
+                showToast(label + ': ' + issues.join(', '), 6000)
                 return
             }
-            const roomResult = res.data?.roomResult
-            if (roomResult && !roomResult.success) {
-                showToast(`Refresh failed: ${roomResult.error ?? "Failed to rejoin room"}`)
-                return
-            }
-            showToast("Room refreshed!")
-            return
+        } else {
+            const res = await window.api.Reconnect()
+            if (!res?.success) throw new Error(res?.error ?? 'Reconnect failed')
+            await rejoinOpenRooms()
+            await refreshRoomList()
         }
-        // 单窗口回退（及单测环境）
-        const reconnectRes = await window.api.Reconnect()
-        if (!reconnectRes?.success) {
-            showToast(`Refresh failed: ${reconnectRes?.error ?? "Reconnect failed"}`)
-            return
-        }
-        await rejoinOpenRooms()
-        refreshRoomList()
-        showToast("Room refreshed!")
+        showToast(target ? 'Room refreshed!' : 'Room list refreshed!')
+    } catch (error) {
+        showToast('Refresh failed: ' + error.message)
     } finally {
         manualRefreshing = false
         btn.disabled = false
         btn.textContent = '↻ Refresh'
     }
+}
+
+document.getElementById('refresh-room-btn').addEventListener('click', event => {
+    if (room) return refreshClient(room, !!event.shiftKey)
 })
+document.getElementById('refresh-home-btn').addEventListener('click', event =>
+    refreshClient(null, !!event.shiftKey))
 
 function switchRoom(id) {
     if (isRoomDetached(id)) {
@@ -1821,9 +1821,9 @@ async function updateStatus(reconnected = false, handledByMain = false) {
     statusDot.classList.toggle('connected', connected)
     statusText.textContent = connected ? 'Connected' : 'Disconnected'
     if (justConnected || (is_connected && reconnected)) {
-        if (!manualRefreshing) {
+        if (!manualRefreshing && !handledByMain) {
             if (!IS_DETACHED_WINDOW) refreshRoomList()
-            if (!IS_DETACHED_WINDOW && !handledByMain && (reconnected || (!isInitialSync && justConnected && Object.keys(rooms).length > 0))) {
+            if (!IS_DETACHED_WINDOW && (reconnected || (!isInitialSync && justConnected && Object.keys(rooms).length > 0))) {
                 await rejoinOpenRooms()
             }
         }
@@ -2080,11 +2080,18 @@ window.api.api.onChatMessage(async buffer => {
         log.info("Not message:" + JSON.stringify(data))
         return
     }
-    const messages = data.data.messages
+    const messages = data.data?.messages
+    if (!Array.isArray(messages)) return
+    const users = Array.isArray(data.data.users) ? data.data.users : []
+    const senders = new Map(users.filter(u => u?.id && typeof u.username === 'string' &&
+        u.username.trim() && typeof u.avatar_url === 'string' && u.avatar_url).map(u => [u.id, u]))
     for (const msg of messages) {
         let r = Object.values(rooms).find(x => x.chat_channel_id == msg.channel_id)
         if (r != undefined) {
-            let user = (await r.GetUser(msg.sender_id)).user
+            if (msg.message_id != null && r.msg_history.some(m => m.id === msg.message_id)) continue
+            const sender = senders.get(msg.sender_id)
+            const user = sender ?? (await r.GetUser(msg.sender_id)).user
+            if (msg.message_id != null && r.msg_history.some(m => m.id === msg.message_id)) continue
             r.addChatMsg(msg.content, user.username, user.avatar_url, msg.timestamp, msg.message_id, msg.sender_id)
             const isSelf = window.me?.id != null && Number(msg.sender_id) === Number(window.me.id)
             if (!isSelf) {

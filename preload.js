@@ -70,7 +70,7 @@ ipcRenderer.invoke('get-api-data').then(API_DATA => {
             GetDetachedRooms: () => ipcRenderer.invoke('GetDetachedRooms'),
             ReportMainRooms: (roomIds) => ipcRenderer.invoke('ReportMainRooms', roomIds),
             ReportRoomUnread: (roomId, level) => ipcRenderer.invoke('ReportRoomUnread', roomId, level),
-            ForceRefreshAllRooms: (roomId) => ipcRenderer.invoke('ForceRefreshAllRooms', roomId),
+            ForceRefreshAllRooms: (roomId, options) => ipcRenderer.invoke('ForceRefreshAllRooms', roomId, options),
             onDetachedRoomsChanged: (callback) => {
                 ipcRenderer.on('detached-rooms-changed', (event, roomIds) => callback(roomIds))
             },
@@ -87,7 +87,7 @@ ipcRenderer.invoke('get-api-data').then(API_DATA => {
                 ipcRenderer.on('room-synced', (event, payload) => callback(payload))
             },
             onRefreshRoomList: (callback) => {
-                ipcRenderer.on('refresh-room-list', () => callback())
+                ipcRenderer.on('refresh-room-list', (_, ids) => callback(ids))
             },
         },
         updater: {

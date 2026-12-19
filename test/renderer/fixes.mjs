@@ -210,7 +210,7 @@ function setupEnvironment() {
         "make-room-max-participants", "make-room-unlimited", "make-room-slots-error",
         "join-room-btn", "join-room-id", "change-settings-btn", "timer-120",
         "timer-90", "timer-60", "start-10", "start-5", "start-0",
-        "stop-countdown-btn", "abort-match-btn", "close-room-btn", "refresh-room-btn", "chat-send-btn",
+        "stop-countdown-btn", "abort-match-btn", "close-room-btn", "refresh-room-btn", "refresh-home-btn", "chat-send-btn",
         "chat-input", "ping-btn", "home-button", "refresh-room-list", "room-setup",
         "room-actions", "room-badge", "navbar-room-controls", "room-name",
         "cur-match-type", "cur-match-status", "player-list", "playlist-items",
@@ -1993,5 +1993,79 @@ describe("apl-ref regression fixes", async () => {
         assert.match(env.byId.get("overview-players").textContent, /1\/2 ready/);
         assert.equal(env.byId.get("player-list").querySelectorAll(".player-item").length, 2);
         r.players[10].mods = [];
+    });
+    it("keeps Home selected and scopes Shift refresh to the clicked view", async () => {
+        const r = await openTestRoom(417);
+        const calls = [];
+        window.api.windows.ForceRefreshAllRooms = async (id, opts) => {
+            calls.push([id, opts]);
+            return { success: true, data: { connected: true, chatConnected: false, issues: ["chat connection"] } };
+        };
+        try {
+            const refresh = env.byId.get("refresh-room-btn");
+            await refresh.click();
+            await refresh.click({ shiftKey: true });
+            assert.deepEqual(calls[0], [417, { hard: false, ids: [] }]);
+            assert.deepEqual(calls[1], [417, { hard: true, ids: [10, 20, 1] }]);
+            await env.byId.get("home-button").click();
+            const home = env.byId.get("refresh-home-btn");
+            await home.click();
+            await home.click({ shiftKey: true });
+            assert.deepEqual(calls.slice(2), [[null, { hard: false, ids: [] }], [null, { hard: true, ids: [] }]]);
+            assert.equal(window.room(), undefined);
+            assert.equal(r.active, false);
+            assert.match(env.byId.get("toast").textContent, /Partial refresh.*chat connection/);
+            assert.equal(home.disabled, false);
+        } finally { delete window.api.windows.ForceRefreshAllRooms; }
+    });
+
+    it("force reload keeps the current identity until replacement and ignores stale profile and history", async () => {
+        const r = await openTestRoom(418);
+        const old = window.api.api.GetUser;
+        const first = Promise.withResolvers();
+        const fresh = Promise.withResolvers();
+        let calls = 0;
+        const before = r.players[10].user.username;
+        window.api.api.GetUser = id => id === 10 ? (++calls === 1 ? first.promise : fresh.promise) : old(id);
+        try {
+            r.players[10].needsProfileFetch = true;
+            r.trackUser(10, true);
+            r.addChatMsg("hello", before, "", "2026-12-19T01:00:00Z", 8000, 10);
+            const data = makeRoomResponse(418);
+            await env.emitRoomSynced({ roomId: 418, success: true, data, reloadProfiles: true });
+            assert.equal(calls, 2);
+            assert.equal(r.players[10].user.username, before);
+            env.emitEvent("UserStatusChanged", { room_id: 418, user_id: 10, status: "ready" });
+            fresh.resolve({ success: true, data: { id: 10, username: "New", avatar_url: "avatar" } });
+            await env.flush();
+            first.resolve({ success: true, data: { id: 10, username: "Old" } });
+            env.apiState.channelMessages[r.chat_channel_id] = [{ message_id: 8001, sender_id: 10,
+                sender: { id: 10, username: "Stale" }, content: "later", timestamp: "2026-12-19T01:00:01Z" }];
+            r.fetchChannelMessages(false);
+            await env.flush();
+            assert.equal(r.players[10].user.username, "New");
+            assert.equal(r.players[10].status, "ready");
+            assert.equal(r.players[10].needsProfileFetch, false);
+            for (const id of [8000, 8001]) assert.equal(r.msg_history.find(m => m.id === id).data[1], "New");
+        } finally { window.api.api.GetUser = old; }
+    });
+
+    it("handles duplicate live chat events with embedded users without a profile request", async () => {
+        const r = await openTestRoom(419);
+        const old = window.api.api.GetUser;
+        let calls = 0;
+        window.api.api.GetUser = id => { calls++; return old(id); };
+        try {
+            const event = { event: "chat.message.new", data: {
+                users: [{ id: 999, username: "Sender", avatar_url: "pic" }],
+                messages: [{ message_id: 9191, channel_id: r.chat_channel_id, sender_id: 999,
+                    content: "test", timestamp: "2026-12-19T01:00:01Z" }]
+            } };
+            await env.emitChat(event);
+            await env.emitChat(event);
+            assert.equal(calls, 0);
+            assert.equal(r.msg_history.filter(m => m.id === 9191).length, 1);
+            assert.equal(r.msg_history.find(m => m.id === 9191).data[1], "Sender");
+        } finally { window.api.api.GetUser = old; }
     });
 });

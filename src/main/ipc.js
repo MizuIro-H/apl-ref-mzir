@@ -1,5 +1,6 @@
 const { ipcMain, dialog, shell } = require('electron')
 const { WebSocket } = require('ws')
+const { createChat } = require('./chat')
 const fs = require('fs')
 const { CMDS_SET } = require('../referee/commands')
 const { EVENTS } = require('../referee/events')
@@ -10,6 +11,12 @@ const { isSafeReleaseUrl } = require('./updater')
 const { createProfiles } = require('./profiles')
 const IS_PROD = process.env.DEV_SERVER == null
 const  OSU_SERVER = IS_PROD ? "osu.ppy.sh" : "dev.ppy.sh"
+
+const profiles = createProfiles(OSU_SERVER, {
+    onError: error => getLogger(["apl-ref", "profiles"]).error("Batch lookup failed: {reason}", {
+        reason: error.name === "Error" ? error.message : error.name
+    })
+})
 
 function createHandler(getRefereeClient, handlerFn) {
     return async (event, ...args) => {
@@ -83,11 +90,6 @@ function setupIpcHandlers(getRefereeClient, { windowControls = null, updateContr
         fs.writeFileSync(file, data, { encoding: 'utf8', flag: 'w' })
         return { saved: true, path: file }
     }))
-    const profiles = createProfiles(OSU_SERVER, {
-        onError: error => getLogger(["apl-ref", "profiles"]).error("Batch lookup failed: {reason}", {
-            reason: error.name === "Error" ? error.message : error.name
-        })
-    })
     ipcMain.handle('GetUsers', createQueryHandler(getRefereeClient, (client, ids) =>
         profiles.byIds(ids, client.accessToken)))
     ipcMain.handle('GetUser', createQueryHandler(getRefereeClient, (client, name) =>
@@ -109,18 +111,17 @@ function setupIpcHandlers(getRefereeClient, { windowControls = null, updateContr
         return x;
     }))
     ipcMain.handle('GetChannelMessages', createQueryHandler(getRefereeClient, (client, channel_id) => {
-        const accessToken = client.accessToken;
-        const url = new URL(`https://${OSU_SERVER}/api/v2/chat/channels/${channel_id}/messages`);
-        const headers = {
-            "Content-Type": "application/json",
-            "Accept": "application/json",
-            Authorization: `Bearer ${accessToken}`,
-        }
-        
+        const started = profiles.generation
+        const url = new URL(`https://${OSU_SERVER}/api/v2/chat/channels/${channel_id}/messages`)
         return fetch(url, {
-            method: "GET",
-            headers,
-        }).then(response => response.json());
+            headers: { Accept: 'application/json', Authorization: 'Bearer ' + client.accessToken },
+            signal: AbortSignal.timeout(10000)
+        }).then(async response => {
+            if (!response.ok) throw new Error('Chat history HTTP ' + response.status)
+            const messages = await response.json()
+            profiles.seedHistory(messages, started)
+            return messages
+        })
     }))
     ipcMain.handle('SendMessage', createQueryHandler(getRefereeClient, (client, channel_id, message) => {
         const accessToken = client.accessToken;
@@ -222,11 +223,11 @@ function setupIpcHandlers(getRefereeClient, { windowControls = null, updateContr
         windowControls.reportRoomUnread(roomId, level)
         return { ok: true }
     }))
-    ipcMain.handle('ForceRefreshAllRooms', createHandler(getRefereeClient, async (client, requestingRoomId = null) => {
+    ipcMain.handle('ForceRefreshAllRooms', createHandler(getRefereeClient, async (client, requestingRoomId = null, options = {}) => {
         if (!windowControls) {
             return await client.reconnect()
         }
-        return await windowControls.forceRefreshAllRooms(requestingRoomId)
+        return await windowControls.forceRefreshAllRooms(requestingRoomId, options)
     }))
 
     // 启动版本更新检查 IPC
@@ -244,41 +245,17 @@ function setupIpcHandlers(getRefereeClient, { windowControls = null, updateContr
 }
 
 function setupWSEvents(accessToken, sendFunc) {
-    const logger  = getLogger (["apl-ref", "WS"]);
-    const headers = { Authorization: `Bearer ${accessToken}`};
+    const headers = { Authorization: 'Bearer ' + accessToken }
     const url = IS_PROD ? "wss://notify.ppy.sh" : "wss://dev.ppy.sh/home/notifications/feed"
-    let ws;
-    let reconnectTimer = null
-    let attempts = 0;
-    function connect() {
-        ws = new WebSocket(url, [], { headers });
-        ws.on('open', () => {
-            ws.send(JSON.stringify({ event: 'chat.start' }));
-            logger.info("Opened!")
-            attempts = 0
-        })
-        ws.on('message', (buffer) => {
-            //console.log(buffer.toString())
-            sendFunc('chat-event', buffer.toString())
-        });
-        ws.on('close', (ev) => {
-            logger.error("Closed: {ev}", ev)
-            const delay = Math.min(1000 * (2 ** attempts), 16_000) // exponential backoff i think, max 16sec
-            attempts += 1
-            logger.info(`Attempting reconnection in ${delay}ms..`)
-            clearTimeout(reconnectTimer);
-            reconnectTimer = setTimeout(connect, delay)
-
-        })
-        ws.on('error', (ev) => {
-            logger.error("Error: {ev}", ev)
-            ws.close() // i assume i need this??
-        })
-    }
-    connect()
-    return () => {
-        ws.close()
-    }
+    return createChat({
+        connect: () => new WebSocket(url, [], { headers }),
+        onMessage: raw => {
+            let event
+            try { event = JSON.parse(raw) } catch { return }
+            if (event?.event === 'chat.message.new') profiles.seedChat(event.data)
+            sendFunc('chat-event', raw)
+        }
+    })
 }
 
-module.exports = { setupIpcHandlers, createHandler, createQueryHandler, setupWSEvents }
+module.exports = { setupIpcHandlers, createHandler, createQueryHandler, setupWSEvents, profiles }

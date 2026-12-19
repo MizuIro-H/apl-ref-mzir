@@ -304,10 +304,14 @@ export class Room {
             for (let msg of x.data) {
                 if (msg.message_id != null && existingIds.has(msg.message_id)) continue
                 const senderId = msg.sender_id ?? msg.sender?.id ?? null
+                if (msg.message_id != null) existingIds.add(msg.message_id)
+                const known = this.players[senderId] ?? this.refs[senderId] ?? this.user_cache[senderId]
+                const sender = known?.user?.username && known.user.username !== placeholder(senderId).username
+                    ? known.user : msg.sender
                 fetched.push({
                     id: msg.message_id ?? null,
                     type: "chat",
-                    data: [msg.content, msg.sender.username, msg.sender.avatar_url, msg.timestamp, senderId],
+                    data: [msg.content, sender?.username ?? placeholder(senderId).username, sender?.avatar_url ?? "", msg.timestamp, senderId],
                     timestamp: msg.timestamp
                 })
             }
@@ -368,7 +372,15 @@ export class Room {
                 Date.parse(item.played_at) === Date.parse(latest.played_at)))
     }
 
-    syncFromJoinResponse(resp) {
+    syncFromJoinResponse(resp, reloadProfiles = false) {
+        if (reloadProfiles) {
+            for (const user of new Set([...Object.values(this.user_cache), ...Object.values(this.players), ...Object.values(this.refs)])) {
+                user.profileGeneration = (user.profileGeneration ?? 0) + 1
+                user.profileRequest = null
+                user.needsProfileFetch = true
+            }
+            this.user_cache = {}
+        }
         this.chat_channel_id = resp.chat_channel_id ?? this.chat_channel_id
         this.name = resp.name
         this.password = resp.password
@@ -401,9 +413,7 @@ export class Room {
             this.status = "Idle"
         }
 
-        for (const ref of resp.referees ?? []) {
-            this.trackUser(ref.user_id, 'ref')
-        }
+        for (const id of this.ref_ids) this.trackUser(id, 'ref')
         for (const p of resp.players) {
             this.known_teams[p.user_id] = p.team ?? "none"
             const existing = this.players[p.user_id]
@@ -446,18 +456,21 @@ export class Room {
         if (role === 'ref') this.refs[id] = user
         this.user_cache[id] = user
         if (user.needsProfileFetch && !user.profileRequest) {
-            user.profileRequest = this.#loadProfile(user).finally(() => { user.profileRequest = null })
+            const generation = user.profileGeneration
+            user.profileRequest = this.#loadProfile(user, generation).finally(() => {
+                if (generation === user.profileGeneration) user.profileRequest = null
+            })
         }
         return user
     }
 
-    async #loadProfile(user) {
+    async #loadProfile(user, generation) {
         const id = user.id
         const present = () => this.players[id] === user || this.refs[id] === user
         for (const delay of [0, 1000, 4000]) {
             if (delay) {
                 await new Promise(resolve => setTimeout(resolve, delay))
-                if (!present()) return
+                if (!present() || generation !== user.profileGeneration) return
             }
             let result
             try {
@@ -465,10 +478,21 @@ export class Room {
             } catch {
                 result = { success: false }
             }
+            if (generation !== user.profileGeneration) return
             const profile = result?.data
             if (result?.success && profile?.id === id && typeof profile.username === 'string' && profile.username.trim()) {
                 user.user = profile
                 user.needsProfileFetch = false
+                let updatedChat = false
+                for (const entry of this.msg_history) {
+                    if (entry.type !== 'chat' || entry.data[4] !== id) continue
+                    if (entry.data[1] !== profile.username || entry.data[2] !== profile.avatar_url) {
+                        entry.data[1] = profile.username
+                        entry.data[2] = profile.avatar_url
+                        updatedChat = true
+                    }
+                }
+                if (updatedChat && this.active) this.renderChat(false)
                 if (this.active && present()) {
                     this.updateUI()
                     this.refreshChatSenderStyles()
