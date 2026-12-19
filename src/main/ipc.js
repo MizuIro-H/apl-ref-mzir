@@ -7,6 +7,7 @@ const { version } = require('../../package.json')
 const { getLogger } = require("@logtape/logtape")
 const { enrichScoresWithPP } = require('./pp')
 const { isSafeReleaseUrl } = require('./updater')
+const { createProfiles } = require('./profiles')
 const IS_PROD = process.env.DEV_SERVER == null
 const  OSU_SERVER = IS_PROD ? "osu.ppy.sh" : "dev.ppy.sh"
 
@@ -82,33 +83,15 @@ function setupIpcHandlers(getRefereeClient, { windowControls = null, updateContr
         fs.writeFileSync(file, data, { encoding: 'utf8', flag: 'w' })
         return { saved: true, path: file }
     }))
-    ipcMain.handle('GetUser', createQueryHandler(getRefereeClient, (client, user_id) => {
-        const accessToken = client.accessToken;
-        const url = new URL(`https://${OSU_SERVER}/api/v2/users/${user_id}/osu`);
-        //url.searchParams.append("key", "at")
-        // ^ technically we want either or so...
-        const headers = {
-            "Content-Type": "application/json",
-            "Accept": "application/json",
-            Authorization: `Bearer ${accessToken}`,
-        }
-
-        return fetch(url, {
-            method: "GET",
-            headers,
-            signal: AbortSignal.timeout(6000)
-        }).then(async response => {
-            if (!response.ok) throw new Error('HTTP ' + response.status)
-            const profile = await response.json()
-            if (!profile?.id || !profile.username) throw new Error('Invalid profile')
-            return profile
-        }).catch(error => {
-            getLogger(["apl-ref", "profiles"]).error("User lookup failed: {reason}", {
-                reason: error.name === "Error" ? error.message : error.name
-            })
-            throw error
+    const profiles = createProfiles(OSU_SERVER, {
+        onError: error => getLogger(["apl-ref", "profiles"]).error("Batch lookup failed: {reason}", {
+            reason: error.name === "Error" ? error.message : error.name
         })
-    }))
+    })
+    ipcMain.handle('GetUsers', createQueryHandler(getRefereeClient, (client, ids) =>
+        profiles.byIds(ids, client.accessToken)))
+    ipcMain.handle('GetUser', createQueryHandler(getRefereeClient, (client, name) =>
+        profiles.byName(name, client.accessToken)))
     ipcMain.handle('GetSelf', createQueryHandler(getRefereeClient, (client) => {
         const accessToken = client.accessToken;
         const url = new URL(`https://${OSU_SERVER}/api/v2/me`);

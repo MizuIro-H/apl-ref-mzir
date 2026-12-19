@@ -1,5 +1,30 @@
 const { contextBridge, ipcRenderer } = require('electron')
 
+// Collect synchronous roster lookups before crossing the IPC boundary.
+let queued = new Map()
+async function flushProfiles() {
+    const batch = queued
+    queued = new Map()
+    let result
+    try {
+        result = await ipcRenderer.invoke('GetUsers', [...batch.keys()])
+    } catch {
+        result = { success: false, error: 'Profile request failed' }
+    }
+    for (const [id, entry] of batch) {
+        const user = result?.success && result.data?.[id]
+        entry.resolve(user ? { success: true, data: user } :
+            { success: false, error: result?.error ?? 'Profile unavailable' })
+    }
+}
+
+function getUser(value) {
+    if (typeof value === 'string') return ipcRenderer.invoke('GetUser', value)
+    if (!queued.size) queueMicrotask(flushProfiles)
+    if (!queued.has(value)) queued.set(value, Promise.withResolvers())
+    return queued.get(value).promise
+}
+
 ipcRenderer.invoke('get-api-data').then(API_DATA => {
     const COMMANDS = API_DATA[0];
     const EVENTS = API_DATA[1];
@@ -27,7 +52,7 @@ ipcRenderer.invoke('get-api-data').then(API_DATA => {
             onChatMessage :(callback) => {
                 ipcRenderer.on('chat-event', (event, buffer) => callback(buffer))
             },
-            GetUser: (user_id) => ipcRenderer.invoke('GetUser', user_id),
+            GetUser: getUser,
             GetSelf: () => ipcRenderer.invoke('GetSelf'),
             SendMessage: (channel_id, message) => ipcRenderer.invoke('SendMessage', channel_id, message),
             GetChannelMessages: (channel_id) => ipcRenderer.invoke('GetChannelMessages', channel_id),
