@@ -1,4 +1,4 @@
-const { ipcMain, dialog, shell } = require('electron')
+const { ipcMain, dialog, shell, BrowserWindow } = require('electron')
 const { WebSocket } = require('ws')
 const { createChat } = require('./chat')
 const fs = require('fs')
@@ -10,13 +10,38 @@ const { enrichScoresWithPP } = require('./pp')
 const { isSafeReleaseUrl } = require('./updater')
 const { createProfiles } = require('./profiles')
 const IS_PROD = process.env.DEV_SERVER == null
-const  OSU_SERVER = IS_PROD ? "osu.ppy.sh" : "dev.ppy.sh"
+const OSU_SERVER = IS_PROD ? "osu.ppy.sh" : "dev.ppy.sh"
 
 const profiles = createProfiles(OSU_SERVER, {
     onError: error => getLogger(["apl-ref", "profiles"]).error("Batch lookup failed: {reason}", {
         reason: error.name === "Error" ? error.message : error.name
     })
 })
+
+/**
+ * 统一封装 osu! API v2 JSON 请求（带超时控制与非 2xx 错误拦截）
+ */
+async function osuFetch(pathname, accessToken, { method = 'GET', body, headers = {}, timeoutMs = 8000, fetchImpl = fetch } = {}) {
+    const url = new URL(pathname, `https://${OSU_SERVER}`)
+    const reqHeaders = {
+        Accept: 'application/json',
+        Authorization: `Bearer ${accessToken}`,
+        ...headers
+    }
+    if (body !== undefined) {
+        reqHeaders['Content-Type'] = 'application/json'
+    }
+    const res = await fetchImpl(url, {
+        method,
+        headers: reqHeaders,
+        body: body !== undefined ? JSON.stringify(body) : undefined,
+        signal: AbortSignal.timeout(timeoutMs)
+    })
+    if (!res.ok) {
+        throw new Error(`osu! API HTTP ${res.status}`)
+    }
+    return res.json()
+}
 
 function createHandler(getRefereeClient, handlerFn) {
     return async (event, ...args) => {
@@ -30,26 +55,6 @@ function createHandler(getRefereeClient, handlerFn) {
         } catch (err) {
             return { success: false, error: err.message }
         }
-    }
-}
-
-function genericHandler(getRefereeClient, cmd) {
-    return async (event, ...args) => {
-        const refereeClient = getRefereeClient();
-        if (!refereeClient) {
-            return { success: false, error: 'Client not initialized' }
-        }
-        try {
-            const result = await refereeClient[cmd](...args)
-            return { success: true, data: result }
-        } catch (err) {
-            console.log(err, "oh")
-            console.log(cmd);
-            console.log(...args)
-            //console.log(refereeClient)
-            return { success: false, error: err.message }
-        }
-
     }
 }
 
@@ -78,114 +83,62 @@ function setupIpcHandlers(getRefereeClient, { windowControls = null, updateContr
             }))
             return
         }
-        ipcMain.handle(cmd, genericHandler(getRefereeClient, cmd));
+        ipcMain.handle(cmd, createHandler(getRefereeClient, (client, ...args) => client[cmd](...args)))
     })
     ipcMain.handle('Log', createQueryHandler(getRefereeClient, (client, type, text) => {
-        const logger = getLogger(["apl-ref", "web"]);
-        return logger[type]("{text}", {text})
+        const logger = getLogger(["apl-ref", "web"])
+        return logger[type]("{text}", { text })
     }))
-    ipcMain.handle('SaveDialog', createQueryHandler(getRefereeClient, (client, title, filename, data) => {
-        const file = dialog.showSaveDialogSync({title:title, defaultPath: filename})
-        if (!file) return { cancelled: true }
-        fs.writeFileSync(file, data, { encoding: 'utf8', flag: 'w' })
-        return { saved: true, path: file }
-    }))
-    ipcMain.handle('GetUsers', createQueryHandler(getRefereeClient, (client, ids) =>
+    ipcMain.handle('SaveDialog', async (event, title, filename, data) => {
+        try {
+            const owner = BrowserWindow.fromWebContents(event.sender)
+            const opts = { title, defaultPath: filename }
+            const { canceled, filePath } = owner
+                ? await dialog.showSaveDialog(owner, opts)
+                : await dialog.showSaveDialog(opts)
+            if (canceled || !filePath) return { success: true, data: { cancelled: true } }
+            await fs.promises.writeFile(filePath, data, 'utf8')
+            return { success: true, data: { saved: true, path: filePath } }
+        } catch (err) {
+            return { success: false, error: err.message }
+        }
+    })
+    ipcMain.handle('GetUsers', createHandler(getRefereeClient, (client, ids) =>
         profiles.byIds(ids, client.accessToken)))
-    ipcMain.handle('GetUser', createQueryHandler(getRefereeClient, (client, name) =>
+    ipcMain.handle('GetUser', createHandler(getRefereeClient, (client, name) =>
         profiles.byName(name, client.accessToken)))
-    ipcMain.handle('GetSelf', createQueryHandler(getRefereeClient, (client) => {
-        const accessToken = client.accessToken;
-        const url = new URL(`https://${OSU_SERVER}/api/v2/me`);
-        const headers = {
-            "Content-Type": "application/json",
-            "Accept": "application/json",
-            Authorization: `Bearer ${accessToken}`,
-        }
-
-        const x = fetch(url, {
-            method: "GET",
-            headers,
-        }).then(response => response.json())
-        //console.log(x)
-        return x;
-    }))
-    ipcMain.handle('GetChannelMessages', createQueryHandler(getRefereeClient, (client, channel_id) => {
+    ipcMain.handle('GetSelf', createHandler(getRefereeClient, (client) =>
+        osuFetch('/api/v2/me', client.accessToken)))
+    ipcMain.handle('GetChannelMessages', createHandler(getRefereeClient, async (client, channel_id) => {
         const started = profiles.generation
-        const url = new URL(`https://${OSU_SERVER}/api/v2/chat/channels/${channel_id}/messages`)
-        return fetch(url, {
-            headers: { Accept: 'application/json', Authorization: 'Bearer ' + client.accessToken },
-            signal: AbortSignal.timeout(10000)
-        }).then(async response => {
-            if (!response.ok) throw new Error('Chat history HTTP ' + response.status)
-            const messages = await response.json()
-            profiles.seedHistory(messages, started)
-            return messages
+        const messages = await osuFetch(`/api/v2/chat/channels/${channel_id}/messages`, client.accessToken, {
+            timeoutMs: 10000
         })
+        profiles.seedHistory(messages, started)
+        return messages
     }))
-    ipcMain.handle('SendMessage', createQueryHandler(getRefereeClient, (client, channel_id, message) => {
-        const accessToken = client.accessToken;
-        const url = new URL(`https://${OSU_SERVER}/api/v2/chat/channels/${channel_id}/messages`);
-        const headers = {
-            "Content-Type": "application/json",
-            "Accept": "application/json",
-            Authorization: `Bearer ${accessToken}`,
-        }
-        
-        const body = {
-            "message": message,
-            "is_action": false
-        };
-        return fetch(url, {
-            method: "POST",
-            headers,
-            body: JSON.stringify(body),
-        }).then(response => response.json());
-    }))
-    ipcMain.handle('GetBeatmap', createQueryHandler(getRefereeClient, (client, beatmap_id) => {
-        const accessToken = client.accessToken;
-        const url = new URL(`https://${OSU_SERVER}/api/v2/beatmaps/${beatmap_id}`);
-        const headers = {
-            "Content-Type": "application/json",
-            "Accept": "application/json",
-            Authorization: `Bearer ${accessToken}`,
-        }
-        
-        return fetch(url, {
-            method: "GET",
-            headers,
-        }).then(response => response.json());
-    }))
-    ipcMain.handle('GetScores', createQueryHandler(getRefereeClient, async (client, room_id, playlist_id, fallbackBeatmapId = null, fallbackRulesetId = 0) => {
-        const accessToken = client.accessToken;
-        const url = new URL(`https://${OSU_SERVER}/api/v2/rooms/${room_id}/playlist/${playlist_id}/scores`);
-        const headers = {
-            "Content-Type": "application/json",
-            "Accept": "application/json",
-            "x-api-version": "20220705",
-            Authorization: `Bearer ${accessToken}`,
-        }
-
-        const data = await fetch(url, {
-            method: "GET",
-            headers,
-        }).then(response => response.json());
-        if (Array.isArray(data?.scores)) {
-            await enrichScoresWithPP(data.scores, fallbackBeatmapId, fallbackRulesetId, OSU_SERVER)
-        }
-        return data;
+    ipcMain.handle('SendMessage', createHandler(getRefereeClient, (client, channel_id, message) =>
+        osuFetch(`/api/v2/chat/channels/${channel_id}/messages`, client.accessToken, {
+            method: 'POST',
+            body: { message, is_action: false }
+        })))
+    ipcMain.handle('GetBeatmap', createHandler(getRefereeClient, (client, beatmap_id) =>
+        osuFetch(`/api/v2/beatmaps/${beatmap_id}`, client.accessToken)))
+    ipcMain.handle('GetScores', createHandler(getRefereeClient, (client, room_id, playlist_id) =>
+        osuFetch(`/api/v2/rooms/${room_id}/playlist/${playlist_id}/scores`, client.accessToken, {
+            headers: { 'x-api-version': '20220705' }
+        })))
+    ipcMain.handle('CalculateScoresPP', createQueryHandler(getRefereeClient, async (client, scores, fallbackBeatmapId = null, fallbackRulesetId = 0) => {
+        if (!Array.isArray(scores)) return []
+        return await enrichScoresWithPP(scores, fallbackBeatmapId, fallbackRulesetId, OSU_SERVER)
     }))
 
     ipcMain.handle('CloseWS', createQueryHandler(getRefereeClient, (client) => {
-        return client.ws_close();
+        return client.ws_close()
     }))
 
     ipcMain.handle('GetConnectionStatus', createQueryHandler(getRefereeClient, (client) => {
         return { connected: client?.connected || false }
-    }))
-
-    ipcMain.handle('Reconnect', createHandler(getRefereeClient, async (client) => {
-        return await client.reconnect()
     }))
 
     // 多窗口 Tab 拆分与统一重连协调 IPC
@@ -258,4 +211,4 @@ function setupWSEvents(accessToken, sendFunc) {
     })
 }
 
-module.exports = { setupIpcHandlers, createHandler, createQueryHandler, setupWSEvents, profiles }
+module.exports = { setupIpcHandlers, createHandler, createQueryHandler, setupWSEvents, profiles, osuFetch }

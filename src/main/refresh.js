@@ -1,4 +1,6 @@
-// Manual refresh is shared by Home, tabs and detached windows.
+/**
+ * 统一处理 Home、标签页与拆出窗口的手动刷新（Shift 强刷仅失效对应范围缓存，由各房间渲染层统一按需拉取）
+ */
 async function refreshRooms({ client, chat, profiles, roomIds, join, deliver, publishList },
     requested = null, { hard = false, ids = [] } = {}) {
     const issues = []
@@ -7,9 +9,8 @@ async function refreshRooms({ client, chat, profiles, roomIds, join, deliver, pu
     const all = requested == null
     const scope = new Set(roomIds)
     if (!all) scope.add(requested)
-    const refreshed = new Set()
-    const requests = []
     if (hard && all) profiles.invalidate()
+
     let connected = false
     try {
         await client.reconnect()
@@ -17,6 +18,7 @@ async function refreshRooms({ client, chat, profiles, roomIds, join, deliver, pu
     } catch {
         issues.push('referee connection')
     }
+
     if (connected) {
         for (const roomId of scope) {
             const reload = hard && (all || roomId === requested)
@@ -29,17 +31,10 @@ async function refreshRooms({ client, chat, profiles, roomIds, join, deliver, pu
                 payload.error = error.message
                 issues.push('room ' + roomId)
             }
-            if (reload) {
+            if (reload && !all) {
                 const roster = [...(payload.data?.players ?? []), ...(payload.data?.referees ?? [])]
-                const targets = new Set(roster.map(p => p.user_id))
-                if (!all) for (const id of ids) targets.add(id)
-                const fresh = [...targets].filter(id => !refreshed.has(id))
-                for (const id of fresh) refreshed.add(id)
-                if (fresh.length) {
-                    profiles.invalidate(fresh)
-                    requests.push(profiles.byIds(fresh, client.accessToken).then(result =>
-                        fresh.filter(id => !result[id]).length).catch(() => fresh.length))
-                }
+                const targets = new Set([...roster.map(p => p.user_id), ...ids])
+                if (targets.size > 0) profiles.invalidate(targets)
             }
             synced.push(payload)
             deliver(payload)
@@ -52,12 +47,16 @@ async function refreshRooms({ client, chat, profiles, roomIds, join, deliver, pu
             issues.push('room list')
         }
     }
+
     const chatConnected = await chatReady
     if (!chatConnected) issues.push('chat connection')
-    const missing = (await Promise.all(requests)).reduce((a, b) => a + b, 0)
-    if (missing) issues.push(missing + ' profile(s) unavailable')
-    return { synced, roomResult: synced.find(r => r.roomId === requested) ?? null,
-        issues, connected, chatConnected }
+    return {
+        synced,
+        roomResult: synced.find(r => r.roomId === requested) ?? null,
+        issues,
+        connected,
+        chatConnected
+    }
 }
 
 module.exports = { refreshRooms }

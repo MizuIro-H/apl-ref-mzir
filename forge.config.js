@@ -4,7 +4,14 @@ const { FuseV1Options, FuseVersion } = require('@electron/fuses');
 module.exports = {
     packagerConfig: {
         asar: true,
-        icon: 'assets/aplreflogo'
+        icon: 'assets/aplreflogo',
+        ignore: [
+            /^\/\.github($|\/)/,
+            /^\/test($|\/)/,
+            /^\/scripts($|\/)/,
+            /^\/eslint\.config\.mjs$/,
+            /^\/TODO\.md$/
+        ]
     },
     rebuildConfig: {},
     makers: [

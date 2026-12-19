@@ -26,10 +26,10 @@ export function idFromUsername(username, arr, refs) {
 
 export async function GetBeatmap(beatmap_id) {
     if (window.beatmaps[beatmap_id]) return window.beatmaps[beatmap_id]
-    let map = await window.api.api.GetBeatmap(beatmap_id)
-    console.log("grabbing beatmap data")
-    window.beatmaps[beatmap_id] = map.data
-    return map.data
+    const res = await window.api.api.GetBeatmap(beatmap_id)
+    if (!res?.success || !res.data?.beatmapset) return null
+    window.beatmaps[beatmap_id] = res.data
+    return res.data
 }
 
 /**
@@ -358,11 +358,13 @@ export async function logEvent(name, data, explicitRoomId = null) {
     log.info(name + ":" + str);
 }
 
+let toastTimer = null
 export function showToast(message, duration = 3000) {
     const toast = document.getElementById('toast')
     toast.textContent = message
     toast.classList.remove('hidden')
-    setTimeout(() => toast.classList.add('hidden'), duration)
+    clearTimeout(toastTimer)
+    toastTimer = setTimeout(() => toast.classList.add('hidden'), duration)
 }
 
 export function confirmUI(title, body) {

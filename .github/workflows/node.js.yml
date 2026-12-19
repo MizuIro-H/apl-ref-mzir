@@ -36,6 +36,12 @@ jobs:
       - name: Generate sources
         run: npm run gensources
 
+      - name: Lint
+        run: npm run lint
+
+      - name: Run unit tests
+        run: npm test
+
       - name: Build packages
         run: npm run make
 

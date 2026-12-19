@@ -1,12 +1,13 @@
 {
   "name": "apl_ref",
-  "version": "0.8.0-mzir-11",
+  "version": "0.8.0-mzir-12",
   "description": "APL's Ref Client",
   "main": "main.js",
   "scripts": {
     "start": "electron-forge start",
     "make": "electron-forge make",
-    "test": "echo \"Error: no test specified\" && exit 1",
+    "test": "node --test test/main/auth.mjs test/main/pp.mjs test/main/profiles.mjs test/main/refresh.mjs test/main/updater.mjs test/renderer/mods.mjs test/renderer/fixes.mjs",
+    "lint": "eslint src/ test/ preload.js",
     "package": "electron-forge package",
     "gensources": "node scripts/updateSrc.js",
     "css": "tailwindcss -i src/renderer/css/tailwind-input.css -o src/renderer/css/tailwind.css"
@@ -24,6 +25,7 @@
     "@electron/fuses": "^1.8.0",
     "@eslint/js": "^10.0.1",
     "@stylistic/eslint-plugin": "^5.10.0",
+    "@tailwindcss/cli": "^4.2.1",
     "autoprefixer": "^10.4.27",
     "electron": "^40.7.0",
     "eslint": "^10.2.0",
@@ -35,7 +37,6 @@
     "@logtape/file": "^2.1.1",
     "@logtape/logtape": "^2.1.1",
     "@microsoft/signalr": "^10.0.0",
-    "@tailwindcss/cli": "^4.2.1",
     "electron-squirrel-startup": "^1.0.1",
     "ws": "^8.19.0"
   }

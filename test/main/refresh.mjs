@@ -96,13 +96,15 @@ test('Home and scoped refresh deliver all open rooms and only reload selected pr
     const scoped = await refreshRooms(api, 2, { hard: true, ids: [2, 10, 99] })
     assert.deepEqual(scoped.synced.map(s => s.reloadProfiles), [false, true])
     assert.equal(scoped.roomResult.roomId, 2)
+    assert.equal(log.some(Array.isArray), false)
+    // 房间 2 的名单与额外传入 ID 已被精准失效，而房间 1 与 77 的缓存依然保留
     await profiles.byIds([1, 2, 10, 77], 'mock')
-    assert.deepEqual(log.filter(Array.isArray), [[2, 10, 99]])
+    assert.deepEqual(log.filter(Array.isArray), [[2, 10]])
     log.length = 0
     const all = await refreshRooms(api, null, { hard: true })
     assert.deepEqual(all.synced.map(s => s.reloadProfiles), [true, true])
-    await profiles.byIds([77], 'mock')
-    assert.deepEqual(log.filter(Array.isArray), [[1, 10], [2], [77]])
+    await profiles.byIds([1, 2, 77], 'mock')
+    assert.deepEqual(log.filter(Array.isArray), [[1, 2, 77]])
 })
 
 test('chat recovery runs even on reconnect failure and partial failures are reported', async () => {
@@ -164,10 +166,28 @@ test('live chat beats older roster HTTP and the first response still resolves', 
     assert.equal((await profiles.byIds([1]))[1].username, 'Live')
 })
 
-test('failed hard reload reports missing profiles separately from the room sync', async () => {
-    const { api } = fixture()
-    api.profiles.byIds = async () => ({ 1: user(1) })
-    const result = await refreshRooms(api, 1, { hard: true })
-    assert.equal(result.roomResult.success, true)
-    assert.deepEqual(result.issues, ['1 profile(s) unavailable'])
+test('periodic heartbeat probes and replaces a dead chat socket automatically', async () => {
+    const opened = []
+    const chat = createChat({
+        retryMs: 20,
+        timeoutMs: 20,
+        heartbeatMs: 35,
+        onMessage: () => {},
+        connect() {
+            const ws = Object.assign(new EventEmitter(), {
+                readyState: 0,
+                send() {},
+                ping() {
+                    if (opened.length > 1) queueMicrotask(() => this.emit('pong'))
+                },
+                terminate() { this.readyState = 3; this.emit('close') }
+            })
+            opened.push(ws)
+            queueMicrotask(() => { ws.readyState = 1; ws.emit('open') })
+            return ws
+        }
+    })
+    await wait(95)
+    chat.stop()
+    assert.ok(opened.length >= 2, 'Expected dead socket to be replaced by background heartbeat')
 })

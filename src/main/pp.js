@@ -21,7 +21,8 @@ async function fetchBeatmapContent(beatmapId, osuServer = 'osu.ppy.sh', fetchImp
 
     const res = await fetchImpl(`https://${osuServer}/osu/${id}`, {
         method: 'GET',
-        headers: { Accept: 'text/plain' }
+        headers: { Accept: 'text/plain' },
+        signal: AbortSignal.timeout(5000)
     })
     if (!res.ok) return null
     const text = await res.text()

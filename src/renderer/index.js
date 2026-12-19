@@ -138,7 +138,7 @@ window.api.api.GetSelf().then(x => {
 
 function reportMainOpenRooms() {
     if (IS_DETACHED_WINDOW) return
-    window.api.windows?.ReportMainRooms?.(Object.keys(rooms).map(Number))
+    window.api.windows.ReportMainRooms(Object.keys(rooms).map(Number))
 }
 
 function attachEventQueue(targetRoom) {
@@ -149,7 +149,7 @@ function attachEventQueue(targetRoom) {
         if (desiredRoomId === kickedRoomId) desiredRoomId = null
         reportMainOpenRooms()
         if (IS_DETACHED_WINDOW && kickedRoomId === DETACHED_ROOM_ID) {
-            window.api.windows?.CloseDetachedWindow?.(kickedRoomId)
+            window.api.windows.CloseDetachedWindow(kickedRoomId)
             return
         }
         if (!wasActive) refreshRoomList()
@@ -230,7 +230,7 @@ function removeRoomLocal(targetRoom) {
     reportMainOpenRooms()
     if (IS_DETACHED_WINDOW && id === DETACHED_ROOM_ID) {
         room = null
-        window.api.windows?.CloseDetachedWindow?.(id)
+        window.api.windows.CloseDetachedWindow(id)
         return
     }
     if (wasActive) {
@@ -242,29 +242,27 @@ function removeRoomLocal(targetRoom) {
 }
 
 // ── 窗口聚焦清未读 & 跨窗口偏好同步 ─────────────────────────────────────────
-if (typeof window.addEventListener === 'function') {
-    window.addEventListener('focus', () => {
-        if (room?.active) {
-            setRoomUnread(room.id, UNREAD_LEVEL.NONE)
-        }
-    })
-    window.addEventListener('storage', (e) => {
-        if (!e?.key || e.key === SOUND_MUTE_KEY) {
-            updateSoundIcon()
-        }
-        if (!e?.key || e.key === CHAT_PREFS_KEY) {
-            syncChatToolbarUI()
-            room?.refreshChatMetadata()
-        }
-        if (!e?.key || e.key === PRESETS_STORAGE_KEY) {
-            renderModPresets()
-        }
-        if (!e?.key || e.key === 'theme') {
-            document.documentElement.classList.toggle('dark', localStorage.getItem('theme') !== 'light')
-            updateThemeIcon()
-        }
-    })
-}
+window.addEventListener('focus', () => {
+    if (room?.active) {
+        setRoomUnread(room.id, UNREAD_LEVEL.NONE)
+    }
+})
+window.addEventListener('storage', (e) => {
+    if (!e?.key || e.key === SOUND_MUTE_KEY) {
+        updateSoundIcon()
+    }
+    if (!e?.key || e.key === CHAT_PREFS_KEY) {
+        syncChatToolbarUI()
+        room?.refreshChatMetadata()
+    }
+    if (!e?.key || e.key === PRESETS_STORAGE_KEY) {
+        renderModPresets()
+    }
+    if (!e?.key || e.key === 'theme') {
+        document.documentElement.classList.toggle('dark', localStorage.getItem('theme') !== 'light')
+        updateThemeIcon()
+    }
+})
 
 // ── 独立窗口模式初始化与 Tab 拆合 ───────────────────────────────────────────
 
@@ -290,7 +288,7 @@ async function dockCurrentRoom() {
             delete rooms[target.id]
             room = null
         }
-        await window.api.windows?.DockRoom?.(DETACHED_ROOM_ID, snapshot)
+        await window.api.windows.DockRoom(DETACHED_ROOM_ID, snapshot)
     } finally {
         dockingInProgress = false
     }
@@ -299,9 +297,9 @@ async function dockCurrentRoom() {
 async function detachRoomById(id, bounds = null) {
     if (IS_DETACHED_WINDOW) return
     const numId = Number(id)
-    if (!Number.isFinite(numId) || !window.api.windows?.DetachRoom) return
+    if (!Number.isFinite(numId)) return
     if (isRoomDetached(numId)) {
-        await window.api.windows.FocusDetachedRoom?.(numId)
+        await window.api.windows.FocusDetachedRoom(numId)
         return
     }
     if (pendingDetaches.has(numId)) return
@@ -358,22 +356,22 @@ document.getElementById('dock-room-btn')?.addEventListener('click', () => {
 
 if (IS_DETACHED_WINDOW) {
     setUnreadRelayCallback((rid, lvl) => {
-        window.api.windows?.ReportRoomUnread?.(rid, lvl)
+        window.api.windows.ReportRoomUnread(rid, lvl)
     })
     document.getElementById('dock-room-btn')?.classList.remove('hidden')
     document.getElementById('home-button')?.classList.add('hidden')
     const detachedTabs = document.getElementById('tabs')
     if (detachedTabs) detachedTabs.innerHTML = ''
     document.getElementById('room-setup')?.classList.add('hidden')
-    window.api.windows?.onRequestDockRoom?.(() => {
+    window.api.windows.onRequestDockRoom(() => {
         dockCurrentRoom()
     })
     ;(async () => {
-        const res = await window.api.windows?.ConsumeDetachedSnapshot?.(DETACHED_ROOM_ID)
+        const res = await window.api.windows.ConsumeDetachedSnapshot(DETACHED_ROOM_ID)
         const snapshot = res?.success ? res.data : null
         if (snapshot) {
             restoreRoom(snapshot)
-        } else if (window.api.windows?.ForceRefreshAllRooms) {
+        } else {
             const refreshRes = await window.api.windows.ForceRefreshAllRooms(DETACHED_ROOM_ID)
             const roomResult = refreshRes?.data?.roomResult
             if (roomResult?.success && roomResult.data) {
@@ -384,23 +382,23 @@ if (IS_DETACHED_WINDOW) {
         }
     })()
 } else {
-    window.api.windows?.GetDetachedRooms?.().then(res => {
+    window.api.windows.GetDetachedRooms().then(res => {
         if (res?.success && Array.isArray(res.data)) {
             setDetachedRoomIds(res.data)
         }
     })
-    window.api.windows?.onDetachedRoomsChanged?.((ids) => {
+    window.api.windows.onDetachedRoomsChanged((ids) => {
         setDetachedRoomIds(ids)
     })
-    window.api.windows?.onRoomUnreadChanged?.(({ roomId, level }) => {
+    window.api.windows.onRoomUnreadChanged(({ roomId, level }) => {
         setRoomUnread(roomId, level, { exact: true, skipRelay: true })
     })
-    window.api.windows?.onRoomReattached?.(async ({ roomId, snapshot }) => {
+    window.api.windows.onRoomReattached(async ({ roomId, snapshot }) => {
         if (snapshot) {
             restoreRoom(snapshot)
         } else if (rooms[roomId]) {
             showRoom(rooms[roomId])
-        } else if (window.api.windows?.ForceRefreshAllRooms) {
+        } else {
             const refreshRes = await window.api.windows.ForceRefreshAllRooms(roomId)
             const roomResult = refreshRes?.data?.roomResult
             if (roomResult?.success && roomResult.data) {
@@ -408,12 +406,12 @@ if (IS_DETACHED_WINDOW) {
             }
         }
     })
-    window.api.windows?.onRefreshRoomList?.((ids) => {
+    window.api.windows.onRefreshRoomList((ids) => {
         refreshRoomList(ids)
     })
 }
 
-window.api.windows?.onRoomSynced?.(async ({ roomId, success, data, error, reloadProfiles }) => {
+window.api.windows.onRoomSynced(async ({ roomId, success, data, error, reloadProfiles }) => {
     const target = rooms[roomId]
     if (!target) return
     if (success && data) {
@@ -443,7 +441,7 @@ function showUpdateBanner(info) {
 
 document.getElementById('update-banner-download')?.addEventListener('click', async () => {
     if (!pendingUpdateUrl) return
-    await window.api.updater?.OpenReleasePage?.(pendingUpdateUrl)
+    await window.api.updater.OpenReleasePage(pendingUpdateUrl)
 })
 
 document.getElementById('update-banner-dismiss')?.addEventListener('click', () => {
@@ -451,10 +449,10 @@ document.getElementById('update-banner-dismiss')?.addEventListener('click', () =
 })
 
 if (!IS_DETACHED_WINDOW) {
-    window.api.updater?.onUpdateAvailable?.((info) => {
+    window.api.updater.onUpdateAvailable((info) => {
         showUpdateBanner(info)
     })
-    window.api.updater?.GetUpdateInfo?.().then(res => {
+    window.api.updater.GetUpdateInfo().then(res => {
         if (res?.success && res.data?.hasUpdate) {
             showUpdateBanner(res.data)
         }
@@ -482,21 +480,14 @@ async function refreshClient(target, hard) {
     btn.textContent = 'Refreshing…'
     manualRefreshing = true
     try {
-        if (window.api.windows?.ForceRefreshAllRooms) {
-            const ids = hard && target ? [...new Set([...Object.keys(target.players).map(Number), ...target.ref_ids])] : []
-            const result = await window.api.windows.ForceRefreshAllRooms(target?.id ?? null, { hard, ids })
-            if (!result?.success) throw new Error(result?.error ?? 'Reconnect failed')
-            const { issues = [], connected, chatConnected } = result.data
-            if (issues.length) {
-                const label = !connected && !chatConnected ? 'Refresh failed' : 'Partial refresh'
-                showToast(label + ': ' + issues.join(', '), 6000)
-                return
-            }
-        } else {
-            const res = await window.api.Reconnect()
-            if (!res?.success) throw new Error(res?.error ?? 'Reconnect failed')
-            await rejoinOpenRooms()
-            await refreshRoomList()
+        const ids = hard && target ? [...new Set([...Object.keys(target.players).map(Number), ...target.ref_ids])] : []
+        const result = await window.api.windows.ForceRefreshAllRooms(target?.id ?? null, { hard, ids })
+        if (!result?.success) throw new Error(result?.error ?? 'Reconnect failed')
+        const { issues = [], connected: refOk, chatConnected } = result.data
+        if (issues.length) {
+            const label = !refOk && !chatConnected ? 'Refresh failed' : 'Partial refresh'
+            showToast(label + ': ' + issues.join(', '), 6000)
+            return
         }
         showToast(target ? 'Room refreshed!' : 'Room list refreshed!')
     } catch (error) {
@@ -516,7 +507,7 @@ document.getElementById('refresh-home-btn').addEventListener('click', event =>
 
 function switchRoom(id) {
     if (isRoomDetached(id)) {
-        window.api.windows?.FocusDetachedRoom?.(id)
+        window.api.windows.FocusDetachedRoom(id)
         return
     }
     desiredRoomId = id
@@ -560,7 +551,14 @@ async function cmdRunner(room_id, cmd, ...args) {
             }
             return osu.ChangeRoomSettings(room_id, { type: args[0] == 0 ? "head_to_head" : "team_versus", max_participants: size })
         },
-        "start": () => { return osu.StartMatch(room_id, { countdown: parseInt(args[0]) }) },
+        "start": () => {
+            const secs = args[0] !== undefined ? parseInt(args[0], 10) : 0
+            if (Number.isNaN(secs) || secs < 0) {
+                targetRoom.addSystemMsg('Usage: !mp start [seconds]')
+                return
+            }
+            return osu.StartMatch(room_id, { countdown: secs })
+        },
         "abort": () => { return osu.AbortMatch(room_id) },
         "team": async () => { return osu.MoveUser(room_id, { user_id: await ircStyleUsername(args[0], targetRoom), team: args[1] }) },
         "move": async () => { return osu.MoveUser(room_id, { user_id: await ircStyleUsername(args[0], targetRoom), slot: parseInt(args[1]) - 1 }) },
@@ -578,9 +576,10 @@ async function cmdRunner(room_id, cmd, ...args) {
             return mods
         },
         "allowed_mods": () => {
-            let mods = args[0].split("+")
-            if (mods.length == 1 && args.length >= 2) mods = args
-            mods = mods.map(x => ({ acronym: x.toUpperCase() }))
+            const raw = args.join(' ').trim()
+            if (!raw) return osu.EditCurrentPlaylistItem(room_id, { allowed_mods: [] })
+            const tokens = raw.includes('+') ? raw.split('+') : args
+            const mods = tokens.map(x => x.trim().toUpperCase()).filter(Boolean).map(acronym => ({ acronym }))
             return osu.EditCurrentPlaylistItem(room_id, { allowed_mods: mods })
         },
         "timer": () => {
@@ -604,6 +603,11 @@ async function cmdRunner(room_id, cmd, ...args) {
             return targetRoom.addSystemMsg(`Referees (${list.length}): ${formatted}`)
         },
         "close": async () => {
+            const ok = await confirmUI(
+                'Close Room',
+                'Are you sure you want to permanently close room ' + targetRoom.id + '? This cannot be undone.'
+            )
+            if (!ok) return
             const res = await osu.CloseRoom(targetRoom.id)
             if (res.success) {
                 removeRoomLocal(targetRoom)
@@ -1286,7 +1290,7 @@ async function addScore(room_id, playlist_id, { allowRetry = true } = {}) {
 
     let res
     try {
-        res = await window.api.api.GetScores(room_id, playlist_id, fallbackBeatmapId, fallbackRulesetId)
+        res = await window.api.api.GetScores(room_id, playlist_id)
     } catch (error) {
         res = { success: false, error: error.message }
     }
@@ -1303,73 +1307,97 @@ async function addScore(room_id, playlist_id, { allowRetry = true } = {}) {
         return
     }
 
-    const sortedScores = [...scores.scores].sort((a, b) => (b.total_score ?? 0) - (a.total_score ?? 0))
-    const solo = []
-    const red = []
-    const blue = []
-    const unknown = []
-    let red_total = 0
-    let blue_total = 0
-    let red_pp_sum = 0
-    let blue_pp_sum = 0
-    let red_pp_estimated = false
-    let blue_pp_estimated = false
+    const applyScoreList = (rawList, { ppPending = false } = {}) => {
+        const sortedScores = [...rawList].sort((a, b) => (b.total_score ?? 0) - (a.total_score ?? 0))
+        const solo = []
+        const red = []
+        const blue = []
+        const unknown = []
+        let red_total = 0
+        let blue_total = 0
+        let red_pp_sum = 0
+        let blue_pp_sum = 0
+        let red_pp_estimated = false
+        let blue_pp_estimated = false
 
-    for (const score of sortedScores) {
-        const username = score.user?.username ?? String(score.user_id)
-        const pp = typeof score.pp === 'number' && Number.isFinite(score.pp) ? score.pp : null
-        const pp_calculated = Boolean(score.pp_calculated)
-        if (head_to_head) {
-            solo.push({ username, score: score.total_score, pp, pp_calculated })
-        } else {
-            const team = teamSnapshot[score.user_id]
-            if (team == 'red') {
-                red_total += score.total_score
-                if (pp != null) {
-                    red_pp_sum += pp
-                    if (pp_calculated) red_pp_estimated = true
-                }
-                red.push({ username, score: score.total_score, pp, pp_calculated })
-            } else if (team == 'blue') {
-                blue_total += score.total_score
-                if (pp != null) {
-                    blue_pp_sum += pp
-                    if (pp_calculated) blue_pp_estimated = true
-                }
-                blue.push({ username, score: score.total_score, pp, pp_calculated })
+        for (const score of sortedScores) {
+            const username = score.user?.username ?? String(score.user_id)
+            const pp = typeof score.pp === 'number' && Number.isFinite(score.pp) ? score.pp : null
+            const pp_calculated = Boolean(score.pp_calculated)
+            if (head_to_head) {
+                solo.push({ username, score: score.total_score, pp, pp_calculated })
             } else {
-                unknown.push({ username, score: score.total_score, pp, pp_calculated })
+                const team = teamSnapshot[score.user_id]
+                if (team == 'red') {
+                    red_total += score.total_score
+                    if (pp != null) {
+                        red_pp_sum += pp
+                        if (pp_calculated) red_pp_estimated = true
+                    }
+                    red.push({ username, score: score.total_score, pp, pp_calculated })
+                } else if (team == 'blue') {
+                    blue_total += score.total_score
+                    if (pp != null) {
+                        blue_pp_sum += pp
+                        if (pp_calculated) blue_pp_estimated = true
+                    }
+                    blue.push({ username, score: score.total_score, pp, pp_calculated })
+                } else {
+                    unknown.push({ username, score: score.total_score, pp, pp_calculated })
+                }
             }
         }
+
+        const missingScores = sortedScores.length === 0 || sortedScores.length < expectedPlayers
+        const warnings = []
+        if (missingScores) warnings.push(expectedPlayers ? 'Scores incomplete (' + sortedScores.length + '/' + expectedPlayers + ')' : 'No scores received')
+        if (targetRoom.score_order_uncertain) warnings.push('Check play order (playlist #' + playlist_id + ')')
+        if (!head_to_head && !context.hasStartingTeams) warnings.push('Starting teams unverified')
+        if (unknown.length) warnings.push('Unknown team')
+        if (sortedScores.some(score => !Number.isFinite(score.pp))) {
+            warnings.push(ppPending ? 'Calculating local PP…' : 'PP incomplete')
+        }
+        const warning = warnings.join(' · ')
+        targetRoom.score_status = warning
+        targetRoom.last_scores = {
+            playlist_id,
+            warning,
+            incomplete: missingScores || unknown.length > 0 || sortedScores.some(score => !Number.isFinite(score.total_score)),
+            head_to_head,
+            solo,
+            red,
+            blue,
+            unknown,
+            red_total,
+            blue_total,
+            red_pp_total: red.length && red.every(p => p.pp != null) ? red_pp_sum : null,
+            blue_pp_total: blue.length && blue.every(p => p.pp != null) ? blue_pp_sum : null,
+            red_pp_estimated,
+            blue_pp_estimated
+        }
+        if (targetRoom.active) {
+            renderRoomScores(targetRoom)
+        }
+        return missingScores
     }
 
-    const missingScores = sortedScores.length === 0 || sortedScores.length < expectedPlayers
-    const warnings = []
-    if (missingScores) warnings.push(expectedPlayers ? 'Scores incomplete (' + sortedScores.length + '/' + expectedPlayers + ')' : 'No scores received')
-    if (targetRoom.score_order_uncertain) warnings.push('Check play order (playlist #' + playlist_id + ')')
-    if (!head_to_head && !context.hasStartingTeams) warnings.push('Starting teams unverified')
-    if (unknown.length) warnings.push('Unknown team')
-    if (sortedScores.some(score => !Number.isFinite(score.pp))) warnings.push('PP incomplete')
-    const warning = warnings.join(' · ')
-    targetRoom.score_status = warning
-    targetRoom.last_scores = {
-        playlist_id,
-        warning,
-        incomplete: missingScores || unknown.length > 0 || sortedScores.some(score => !Number.isFinite(score.total_score)),
-        head_to_head,
-        solo,
-        red,
-        blue,
-        unknown,
-        red_total,
-        blue_total,
-        red_pp_total: red.length && red.every(p => p.pp != null) ? red_pp_sum : null,
-        blue_pp_total: blue.length && blue.every(p => p.pp != null) ? blue_pp_sum : null,
-        red_pp_estimated,
-        blue_pp_estimated
-    }
-    if (targetRoom.active) {
-        renderRoomScores(targetRoom)
+    const needsLocalPP = Boolean(
+        fallbackBeatmapId &&
+        typeof window.api.api.CalculateScoresPP === 'function' &&
+        scores.scores.some(s => !Number.isFinite(s?.pp))
+    )
+    const missingScores = applyScoreList(scores.scores, { ppPending: needsLocalPP })
+
+    if (needsLocalPP) {
+        let ppRes
+        try {
+            ppRes = await window.api.api.CalculateScoresPP(scores.scores, fallbackBeatmapId, fallbackRulesetId)
+        } catch {
+            ppRes = { success: false }
+        }
+        if (!isCurrent()) return
+        const enriched = ppRes?.success && Array.isArray(ppRes.data) ? ppRes.data : scores.scores
+        applyScoreList(enriched, { ppPending: false })
     }
 
     if (missingScores) retry()
@@ -1444,10 +1472,10 @@ function addTab(room_id) {
 
         const cleanup = () => {
             tabEl.classList.remove('tab-dragging')
-            window.removeEventListener?.('pointermove', onMove)
-            window.removeEventListener?.('pointerup', onUp)
-            window.removeEventListener?.('pointercancel', onCancel)
-            window.removeEventListener?.('keydown', onKeyDown)
+            window.removeEventListener('pointermove', onMove)
+            window.removeEventListener('pointerup', onUp)
+            window.removeEventListener('pointercancel', onCancel)
+            window.removeEventListener('keydown', onKeyDown)
         }
 
         const onMove = (ev) => {
@@ -1479,10 +1507,8 @@ function addTab(room_id) {
             if (!wasDragging) return
             armClickSuppression()
             const tabsEl = document.getElementById('tabs')
-            const rect = typeof tabsEl?.getBoundingClientRect === 'function'
-                ? tabsEl.getBoundingClientRect()
-                : { top: 0, bottom: 56 }
-            const w = typeof window.innerWidth === 'number' ? window.innerWidth : 1600
+            const rect = tabsEl ? tabsEl.getBoundingClientRect() : { top: 0, bottom: 56 }
+            const w = window.innerWidth
             const outsideTabBar = (typeof ev.clientY === 'number' && (ev.clientY > rect.bottom + 24 || ev.clientY < rect.top - 24))
                 || (typeof ev.clientX === 'number' && (ev.clientX < 0 || ev.clientX > w))
             if (outsideTabBar) {
@@ -1490,10 +1516,10 @@ function addTab(room_id) {
             }
         }
 
-        window.addEventListener?.('pointermove', onMove)
-        window.addEventListener?.('pointerup', onUp)
-        window.addEventListener?.('pointercancel', onCancel)
-        window.addEventListener?.('keydown', onKeyDown)
+        window.addEventListener('pointermove', onMove)
+        window.addEventListener('pointerup', onUp)
+        window.addEventListener('pointercancel', onCancel)
+        window.addEventListener('keydown', onKeyDown)
     })
 
     applyTabVisualState(tabEl, room_id)
@@ -1779,58 +1805,24 @@ document.getElementById('invite-ref-confirm').addEventListener('click', async ()
     }
 })
 
-// ── Connection status ──────────────────────────────────────────────────────
+// ── Connection status（由主进程事件推送，重连同步统一由主进程 room-synced 投递）──
 const statusDot = document.getElementById('status-dot')
 const statusText = document.getElementById('status-text')
-let rejoiningRooms = false
 
-async function rejoinOpenRooms() {
-    if (rejoiningRooms) return
-    const openIds = Object.keys(rooms)
-    if (openIds.length === 0) return
-    rejoiningRooms = true
-    try {
-        for (const rawId of openIds) {
-            const id = Number(rawId)
-            const target = rooms[id]
-            if (!target) continue
-            const result = await osu.JoinRoom(id)
-            if (rooms[id] !== target) continue
-            if (result.success && result.data) {
-                target.syncFromJoinResponse(result.data)
-                if (target.last_completed_playlist_id != null) {
-                    await addScore(id, target.last_completed_playlist_id, { allowRetry: false })
-                }
-            } else {
-                rooms[id].addSystemMsg(`Failed to rejoin room after reconnect: ${result.error ?? 'Unknown error'}`)
-                showToast(`Room ${id} failed to rejoin`)
-            }
-        }
-    } finally {
-        rejoiningRooms = false
-    }
-}
-
-async function updateStatus(reconnected = false, handledByMain = false) {
+async function updateStatus() {
     const status = await window.api.GetConnectionStatus()
-    let is_connected = status.data ? status.data.connected : false
+    const is_connected = status.data ? status.data.connected : false
     const isInitialSync = !hasInitializedStatus
     hasInitializedStatus = true
     const justConnected = is_connected && !connected
     connected = is_connected
     statusDot.classList.toggle('connected', connected)
     statusText.textContent = connected ? 'Connected' : 'Disconnected'
-    if (justConnected || (is_connected && reconnected)) {
-        if (!manualRefreshing && !handledByMain) {
-            if (!IS_DETACHED_WINDOW) refreshRoomList()
-            if (!IS_DETACHED_WINDOW && (reconnected || (!isInitialSync && justConnected && Object.keys(rooms).length > 0))) {
-                await rejoinOpenRooms()
-            }
-        }
+    if (isInitialSync && justConnected && !IS_DETACHED_WINDOW && !manualRefreshing) {
+        refreshRoomList()
     }
 }
 updateStatus()
-setInterval(() => updateStatus(false), 5000)
 
 // ── Room Setup ─────────────────────────────────────────────────────────────
 function getSelectedMakeMatchType() {
@@ -1874,7 +1866,7 @@ document.getElementById('make-room-btn').addEventListener('click', async () => {
 document.getElementById('join-room-btn').addEventListener('click', async () => {
     const roomId = int('join-room-id')
     if (isRoomDetached(roomId)) {
-        window.api.windows?.FocusDetachedRoom?.(roomId)
+        window.api.windows.FocusDetachedRoom(roomId)
         return
     }
     desiredRoomId = roomId
@@ -2010,7 +2002,7 @@ chatInputEl.addEventListener('keydown', (event) => {
     if (event.key === 'ArrowUp') {
         const history = room?.sent_history
         if (!Array.isArray(history) || history.length === 0) return
-        event.preventDefault?.()
+        event.preventDefault()
         if (chatHistoryIndex === -1) {
             chatHistoryDraft = chatInputEl.value
             chatHistoryIndex = history.length - 1
@@ -2019,11 +2011,11 @@ chatInputEl.addEventListener('keydown', (event) => {
         }
         chatInputEl.value = history[chatHistoryIndex]
         const len = chatInputEl.value.length
-        chatInputEl.setSelectionRange?.(len, len)
+        chatInputEl.setSelectionRange(len, len)
     } else if (event.key === 'ArrowDown') {
         if (chatHistoryIndex === -1) return
         const history = room?.sent_history ?? []
-        event.preventDefault?.()
+        event.preventDefault()
         if (chatHistoryIndex < history.length - 1) {
             chatHistoryIndex++
             chatInputEl.value = history[chatHistoryIndex]
@@ -2032,7 +2024,7 @@ chatInputEl.addEventListener('keydown', (event) => {
             chatInputEl.value = chatHistoryDraft
         }
         const len = chatInputEl.value.length
-        chatInputEl.setSelectionRange?.(len, len)
+        chatInputEl.setSelectionRange(len, len)
     }
 })
 
@@ -2045,20 +2037,30 @@ document.getElementById('ping-btn').addEventListener('click', async () => {
 // chat parsing
 function commandHandler(message) {
     const commands = {
-        "/roll": (max) => {
-            osu.Roll(room.id, { max: parseInt(max) })
+        "/roll": (args) => {
+            if (!room) return
+            const parsed = parseInt(args[0], 10)
+            const max = Number.isFinite(parsed) && parsed > 0 ? parsed : 100
+            osu.Roll(room.id, { max })
         },
         "/savelog": () => {
             saveCurrentChatLog()
         },
         "!mp": (args) => {
-            cmdRunner(room.id, args.shift(), ...args)
+            if (!room) return
+            const sub = args.shift()?.toLowerCase()
+            if (!sub) {
+                room.addSystemMsg('Usage: !mp <command> (try !mp help)')
+                return
+            }
+            cmdRunner(room.id, sub, ...args)
         }
     }
     commands["!roll"] = commands["/roll"]
-    let cmd = message.trim().split(' ')
-    if (commands[cmd[0]] != undefined) {
-        commands[cmd.shift()](cmd)
+    const parts = message.trim().split(/\s+/)
+    const trigger = parts[0]?.toLowerCase()
+    if (commands[trigger] != undefined) {
+        commands[trigger](parts.slice(1))
         return true
     }
     return false
@@ -2090,13 +2092,14 @@ window.api.api.onChatMessage(async buffer => {
         if (r != undefined) {
             if (msg.message_id != null && r.msg_history.some(m => m.id === msg.message_id)) continue
             const sender = senders.get(msg.sender_id)
+            if (sender) r.applyUserProfile(sender)
             const user = sender ?? (await r.GetUser(msg.sender_id)).user
             if (msg.message_id != null && r.msg_history.some(m => m.id === msg.message_id)) continue
             r.addChatMsg(msg.content, user.username, user.avatar_url, msg.timestamp, msg.message_id, msg.sender_id)
             const isSelf = window.me?.id != null && Number(msg.sender_id) === Number(window.me.id)
             if (!isSelf) {
                 const alertLevel = classifyChatAlert(msg.content, window.me?.username)
-                const isVisible = r.active && (typeof document.hasFocus !== "function" || document.hasFocus())
+                const isVisible = r.active && document.hasFocus()
                 if (!isVisible) {
                     setRoomUnread(r.id, alertLevel)
                 }
@@ -2108,10 +2111,8 @@ window.api.api.onChatMessage(async buffer => {
     }
 })
 
-window.api.onConnectionUpdate(payload => {
-    const isReconnected = typeof payload === 'object' && payload !== null ? Boolean(payload.reconnected) : false
-    const handledByMain = typeof payload === 'object' && payload !== null ? Boolean(payload.handledByMain) : false
-    updateStatus(isReconnected, handledByMain)
+window.api.onConnectionUpdate(() => {
+    updateStatus()
 })
 
 // just for personal use of testing

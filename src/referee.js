@@ -23,8 +23,7 @@ class RefereeClient {
     setConnected(val, reconnected = false) {
         this.connected = val
         const autoReconnected = Boolean(val && reconnected && this.callbacks.onAutoReconnected)
-        const handledByMain = Boolean(this.manualReconnecting || autoReconnected)
-        this.sendToRenderer('connection-update', { connected: val, reconnected, handledByMain })
+        this.sendToRenderer('connection-update', { connected: val, reconnected })
         if (autoReconnected) {
             Promise.resolve(this.callbacks.onAutoReconnected()).catch((err) => {
                 console.error('Error during main-process auto-rejoin:', err)

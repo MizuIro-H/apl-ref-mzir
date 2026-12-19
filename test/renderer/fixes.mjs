@@ -86,8 +86,12 @@ class FakeNode {
     }
     async dispatch(type, eventObj = {}) {
         for (const fn of this.listeners[type] ?? []) {
-            await fn({ target: this, stopPropagation() {}, ...eventObj });
+            await fn({ target: this, stopPropagation() {}, preventDefault() {}, ...eventObj });
         }
+    }
+    setSelectionRange() {}
+    getBoundingClientRect() {
+        return { top: 0, bottom: 56, left: 0, right: 1600, width: 1600, height: 56 };
     }
     appendChild(child) {
         if (child instanceof FakeFragment) {
@@ -351,6 +355,7 @@ function setupEnvironment() {
         querySelectorAll: (sel) => root.querySelectorAll(sel),
         createElement: (tag) => makeEl(tag),
         createDocumentFragment: () => new FakeFragment(),
+        hasFocus: () => true,
         addEventListener: (type, fn) => {
             docListeners[type] ??= [];
             docListeners[type].push(fn);
@@ -371,7 +376,9 @@ function setupEnvironment() {
     let roomUnreadChangedHandler = null;
     let roomReattachedHandler = null;
     let roomSyncedHandler = null;
+    let refreshRoomListHandler = null;
     let updateAvailableHandler = null;
+    let reportedMainRooms = [];
     const windowListeners = {};
     const storage = new Map();
 
@@ -453,12 +460,21 @@ function setupEnvironment() {
             return { success: true, data: {} };
         },
         RemovePlaylistItem: async () => ({ success: true, data: {} }),
-        Roll: async () => ({ success: true, data: {} }),
+        Roll: async (id, req) => {
+            sentCommands.push(["Roll", id, req]);
+            return { success: true, data: {} };
+        },
         MoveUser: async () => ({ success: true, data: {} }),
         SetLockState: async () => ({ success: true, data: {} }),
-        StartMatch: async () => ({ success: true, data: {} }),
+        StartMatch: async (id, req) => {
+            sentCommands.push(["StartMatch", id, req]);
+            return { success: true, data: {} };
+        },
         StopMatchCountdown: async () => ({ success: true, data: {} }),
-        AbortMatch: async () => ({ success: true, data: {} })
+        AbortMatch: async (id) => {
+            sentCommands.push(["AbortMatch", id]);
+            return { success: true, data: {} };
+        }
     };
 
     const windowStub = {
@@ -478,10 +494,6 @@ function setupEnvironment() {
             send: sendApi,
             on: onApi,
             GetConnectionStatus: async () => ({ success: true, data: { connected: apiState.connected } }),
-            Reconnect: async () => {
-                sentCommands.push(["Reconnect"]);
-                return { success: true, data: { reconnected: true } };
-            },
             onConnectionUpdate: (cb) => { connectionUpdateHandler = cb; },
             api: {
                 onChatMessage: (cb) => { chatHandler = cb; },
@@ -492,10 +504,22 @@ function setupEnvironment() {
                     sentMessages.push([ch, msg]);
                     return apiState.sendMessageImpl(ch, msg);
                 },
-                GetBeatmap: async (id) => ({ success: true, data: { beatmapset: { title: `Map ${id}` }, version: "Insane", mode_int: 0 } }),
+                GetBeatmap: async (id) => {
+                    if (typeof apiState.getBeatmapImpl === "function") {
+                        return await apiState.getBeatmapImpl(id);
+                    }
+                    return { success: true, data: { beatmapset: { title: `Map ${id}` }, version: "Insane", mode_int: 0 } };
+                },
                 GetScores: async (roomId, playlistId) => {
                     sentCommands.push(["GetScores", roomId, playlistId]);
                     return apiState.scoresResponses[`${roomId}:${playlistId}`] ?? { success: true, data: { scores: [] } };
+                },
+                CalculateScoresPP: async (scores, beatmapId, rulesetId) => {
+                    sentCommands.push(["CalculateScoresPP", beatmapId, rulesetId]);
+                    if (typeof apiState.calculateScoresPPImpl === "function") {
+                        return await apiState.calculateScoresPPImpl(scores, beatmapId, rulesetId);
+                    }
+                    return { success: true, data: scores };
                 },
                 Log: async () => ({ success: true }),
                 SaveDialog: async (title, filename, data) => {
@@ -508,20 +532,60 @@ function setupEnvironment() {
                     windowCalls.push(["DetachRoom", roomId, snapshot, bounds]);
                     return { success: true, data: { detached: true, roomId } };
                 },
+                ConsumeDetachedSnapshot: async () => ({ success: true, data: null }),
+                DockRoom: async (roomId, snapshot) => {
+                    windowCalls.push(["DockRoom", roomId, snapshot]);
+                    return { success: true, data: { docked: true, roomId } };
+                },
                 FocusDetachedRoom: async (roomId) => {
                     windowCalls.push(["FocusDetachedRoom", roomId]);
                     return { success: true, data: { focused: true } };
                 },
+                CloseDetachedWindow: async (roomId) => {
+                    windowCalls.push(["CloseDetachedWindow", roomId]);
+                    return { success: true, data: { closed: true } };
+                },
                 GetDetachedRooms: async () => ({ success: true, data: [] }),
                 ReportMainRooms: async (ids) => {
+                    reportedMainRooms = Array.isArray(ids) ? [...ids] : [];
                     windowCalls.push(["ReportMainRooms", ids]);
                     return { success: true };
+                },
+                ReportRoomUnread: async (roomId, level) => {
+                    windowCalls.push(["ReportRoomUnread", roomId, level]);
+                    return { success: true };
+                },
+                ForceRefreshAllRooms: async (roomId = null, options = {}) => {
+                    sentCommands.push(["ForceRefreshAllRooms", roomId, options]);
+                    const scope = new Set(reportedMainRooms);
+                    if (roomId != null) scope.add(Number(roomId));
+                    const synced = [];
+                    for (const id of scope) {
+                        const joinRes = apiState.joinResponses[id];
+                        const payload = joinRes?.success
+                            ? { roomId: id, success: true, data: joinRes.data, reloadProfiles: Boolean(options?.hard && (roomId == null || id === roomId)) }
+                            : { roomId: id, success: false, error: joinRes?.error ?? "Not found", reloadProfiles: false };
+                        synced.push(payload);
+                        await roomSyncedHandler?.(payload);
+                    }
+                    refreshRoomListHandler?.([...apiState.roomsList]);
+                    return {
+                        success: true,
+                        data: {
+                            synced,
+                            roomResult: synced.find(r => r.roomId === roomId) ?? null,
+                            issues: [],
+                            connected: true,
+                            chatConnected: true
+                        }
+                    };
                 },
                 onDetachedRoomsChanged: (cb) => { detachedRoomsChangedHandler = cb; },
                 onRoomUnreadChanged: (cb) => { roomUnreadChangedHandler = cb; },
                 onRoomReattached: (cb) => { roomReattachedHandler = cb; },
+                onRequestDockRoom: () => {},
                 onRoomSynced: (cb) => { roomSyncedHandler = cb; },
-                onRefreshRoomList: () => {}
+                onRefreshRoomList: (cb) => { refreshRoomListHandler = cb; }
             },
             updater: {
                 GetUpdateInfo: async () => ({ success: true, data: null }),
@@ -900,24 +964,29 @@ describe("apl-ref regression fixes", async () => {
         assert.strictEqual(mapCall[2].beatmap_id, 77777);
         assert.strictEqual(mapCall[2].ruleset_id, 0);
 
-        // !mp close failure keeps room open locally
+        // !mp close requires confirmation and keeps room open on cancel or server failure
+        env.sentCommands.length = 0;
+        env.byId.get("chat-input").value = "!mp close";
+        await env.byId.get("chat-send-btn").click();
+        assert.ok(env.byId.get("confirm-modal").classList.contains("visible"));
+        await env.byId.get("confirm-cancel").click();
+        await env.flush();
+        assert.strictEqual(env.sentCommands.some(c => c[0] === "CloseRoom"), false);
+
         env.apiState.closeRoomImpl = async () => ({ success: false, error: "Server rejected" });
         env.byId.get("chat-input").value = "!mp close";
         await env.byId.get("chat-send-btn").click();
+        await env.byId.get("confirm-ok").click();
         await env.flush();
         assert.ok(window.rooms()[101]);
         assert.strictEqual(window.room().id, 101);
         env.apiState.closeRoomImpl = async () => ({ success: true, data: {} });
 
-        // Reconnect triggers JoinRoom for open rooms and refreshes state
-        env.sentCommands.length = 0;
-        env.apiState.joinResponses[101] = {
-            success: true,
-            data: makeRoomResponse(101, { name: "Room 101 Rejoined" })
-        };
-        env.emitConnectionUpdate({ connected: true, reconnected: true });
+        // Main-process reconnect sync updates open room state seamlessly
+        const rejoined101 = makeRoomResponse(101, { name: "Room 101 Rejoined" });
+        env.apiState.joinResponses[101] = { success: true, data: rejoined101 };
+        await env.emitRoomSynced({ roomId: 101, success: true, data: rejoined101 });
         await env.flush();
-        assert.ok(env.sentCommands.some(c => c[0] === "JoinRoom" && c[1] === 101));
         assert.strictEqual(window.rooms()[101].name, "Room 101 Rejoined");
 
         // UserKicked for self exits room UI and removes room from cache
@@ -948,7 +1017,7 @@ describe("apl-ref regression fixes", async () => {
         const rejoinWithoutQueueMode = makeRoomResponse(102);
         delete rejoinWithoutQueueMode.queue_mode;
         env.apiState.joinResponses[102] = { success: true, data: rejoinWithoutQueueMode };
-        env.emitConnectionUpdate({ connected: true, reconnected: true });
+        await env.emitRoomSynced({ roomId: 102, success: true, data: rejoinWithoutQueueMode });
         await env.flush();
         assert.strictEqual(window.rooms()[102].queue_mode, "all_players");
 
@@ -1153,7 +1222,7 @@ describe("apl-ref regression fixes", async () => {
         env.sentCommands.length = 0;
         await env.byId.get("refresh-room-btn").click();
         await env.flush();
-        assert.strictEqual(env.sentCommands[0][0], "Reconnect");
+        assert.strictEqual(env.sentCommands[0][0], "ForceRefreshAllRooms");
         assert.strictEqual(window.rooms()[103].name, "Room 103 Force Refreshed");
         assert.strictEqual(window.rooms()[103].last_completed_playlist_id, 603);
         assert.match(env.byId.get("score-status").textContent, /Check play order.*603/);
@@ -1997,6 +2066,7 @@ describe("apl-ref regression fixes", async () => {
     it("keeps Home selected and scopes Shift refresh to the clicked view", async () => {
         const r = await openTestRoom(417);
         const calls = [];
+        const prevForceRefresh = window.api.windows.ForceRefreshAllRooms;
         window.api.windows.ForceRefreshAllRooms = async (id, opts) => {
             calls.push([id, opts]);
             return { success: true, data: { connected: true, chatConnected: false, issues: ["chat connection"] } };
@@ -2016,7 +2086,7 @@ describe("apl-ref regression fixes", async () => {
             assert.equal(r.active, false);
             assert.match(env.byId.get("toast").textContent, /Partial refresh.*chat connection/);
             assert.equal(home.disabled, false);
-        } finally { delete window.api.windows.ForceRefreshAllRooms; }
+        } finally { window.api.windows.ForceRefreshAllRooms = prevForceRefresh; }
     });
 
     it("force reload keeps the current identity until replacement and ignores stale profile and history", async () => {
@@ -2067,5 +2137,92 @@ describe("apl-ref regression fixes", async () => {
             assert.equal(r.msg_history.filter(m => m.id === 9191).length, 1);
             assert.equal(r.msg_history.find(m => m.id === 9191).data[1], "Sender");
         } finally { window.api.api.GetUser = old; }
+    });
+
+    it("renders official scores immediately while local PP calculates in the background, backfills roster placeholders from live chat, guards !mp commands, and skips caching failed beatmaps", async () => {
+        const r = await openTestRoom(420);
+        // 1. 分数先秒出并可复制，本地 PP 异步算完再无缝刷上
+        const ppDeferred = Promise.withResolvers();
+        env.apiState.calculateScoresPPImpl = () => ppDeferred.promise;
+        try {
+            env.apiState.scoresResponses["420:920"] = {
+                success: true,
+                data: {
+                    scores: [
+                        { user_id: 10, total_score: 850000, pp: null, user: { username: "PlayerRed" } },
+                        { user_id: 20, total_score: 720000, pp: 210, user: { username: "PlayerBlue" } }
+                    ]
+                }
+            };
+            env.emitEvent("MatchStarted", { room_id: 420, playlist_item_id: 920 });
+            await env.flush();
+            env.emitEvent("MatchCompleted", { room_id: 420, playlist_item_id: 920 });
+            await env.flush();
+
+            assert.equal(r.last_scores.red_total, 850000);
+            assert.equal(r.last_scores.blue_total, 720000);
+            assert.equal(r.last_scores.red_pp_total, null);
+            assert.match(env.byId.get("score-status").textContent, /Calculating local PP/);
+            await env.byId.get("copy-team-scores").click();
+            assert.equal(env.clipboardWrites.at(-1), "850000\t720000");
+
+            ppDeferred.resolve({
+                success: true,
+                data: [
+                    { user_id: 10, total_score: 850000, pp: 315.4, pp_calculated: true, user: { username: "PlayerRed" } },
+                    { user_id: 20, total_score: 720000, pp: 210, user: { username: "PlayerBlue" } }
+                ]
+            });
+            await env.flush();
+            assert.equal(r.last_scores.red_pp_total, 315.4);
+            assert.equal(env.byId.get("score-status").textContent, "");
+            await env.byId.get("copy-team-pp").click();
+            assert.equal(env.clipboardWrites.at(-1), "315.400\t210.000");
+        } finally {
+            delete env.apiState.calculateScoresPPImpl;
+        }
+
+        // 2. 选手资料此前若停留在占位名 User #10，实时聊天发言时同步回填左侧槽位用户名
+        r.players[10].user = { id: 10, username: "User #10", avatar_url: "" };
+        r.players[10].needsProfileFetch = true;
+        r.updateUI();
+        assert.equal(env.byId.get("player-list").querySelector('[data-user_id="10"]').querySelector(".player-name").textContent, "User #10");
+        await env.emitChat({
+            event: "chat.message.new",
+            data: {
+                users: [{ id: 10, username: "HealedRed", avatar_url: "healed.png" }],
+                messages: [{ message_id: 9201, channel_id: r.chat_channel_id, sender_id: 10, content: "hi", timestamp: "2026-12-19T02:00:00Z" }]
+            }
+        });
+        assert.equal(r.players[10].user.username, "HealedRed");
+        assert.equal(env.byId.get("player-list").querySelector('[data-user_id="10"]').querySelector(".player-name").textContent, "HealedRed");
+
+        // 3. 多空格指令分词、!roll 默认 100、!mp start 默认 0、!mp allowed_mods 空参数清空
+        env.sentCommands.length = 0;
+        const input = env.byId.get("chat-input");
+        const send = env.byId.get("chat-send-btn");
+
+        input.value = "!roll";
+        await send.click();
+        input.value = "!mp   start";
+        await send.click();
+        input.value = "!mp allowed_mods";
+        await send.click();
+        await env.flush();
+
+        assert.deepEqual(env.sentCommands.find(c => c[0] === "Roll"), ["Roll", 420, { max: 100 }]);
+        assert.deepEqual(env.sentCommands.find(c => c[0] === "StartMatch"), ["StartMatch", 420, { countdown: 0 }]);
+        assert.deepEqual(env.sentCommands.find(c => c[0] === "EditCurrentPlaylistItem"), ["EditCurrentPlaylistItem", 420, { allowed_mods: [] }]);
+
+        // 4. GetBeatmap 失败时不将错误对象永久写进 window.beatmaps
+        env.apiState.getBeatmapImpl = async () => ({ success: false, error: "osu! API HTTP 502" });
+        try {
+            const { GetBeatmap } = await import("../../src/renderer/utils.js");
+            const failedBm = await GetBeatmap(999888);
+            assert.equal(failedBm, null);
+            assert.equal(window.beatmaps[999888], undefined);
+        } finally {
+            delete env.apiState.getBeatmapImpl;
+        }
     });
 });

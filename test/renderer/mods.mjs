@@ -4,7 +4,7 @@ import {describe, it } from "node:test";
 
 // utils.js loads mods.json at import time, so provide it from disk in Node.
 const originalFetch = globalThis.fetch;
-globalThis.fetch = async (input, ...rest) => {
+globalThis.fetch = async (input) => {
     const contents = await readFile(`src/renderer/${input}`, "utf8");
     return { json: async () => JSON.parse(contents) };
 };

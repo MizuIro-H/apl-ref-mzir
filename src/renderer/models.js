@@ -212,10 +212,7 @@ export class Room {
                 room.startTimer(remaining, { announceStart: false, endAt: snapshot.timer_end_at })
             }
         }
-        const countdownEntries = Array.isArray(snapshot.server_countdowns)
-            ? snapshot.server_countdowns
-            : (snapshot.server_countdown ? [snapshot.server_countdown] : [])
-        for (const cd of countdownEntries) {
+        for (const cd of snapshot.server_countdowns ?? []) {
             if (cd?.endAt && cd.endAt > Date.now()) {
                 room.startServerCountdown((cd.endAt - Date.now()) / 1000, cd.type, cd.id, cd.endAt)
             }
@@ -464,6 +461,43 @@ export class Room {
         return user
     }
 
+    /**
+     * 将已确认的用户身份信息同步回填至当前房间成员、缓存与历史聊天记录
+     */
+    applyUserProfile(profile) {
+        const id = profile?.id
+        if (!Number.isInteger(id) || typeof profile.username !== 'string' || !profile.username.trim()) return false
+        let updatedMember = false
+        for (const target of new Set([this.players[id], this.refs[id], this.user_cache[id]])) {
+            if (!target) continue
+            const changed = target.needsProfileFetch ||
+                target.user?.username !== profile.username ||
+                target.user?.avatar_url !== profile.avatar_url
+            target.user = profile
+            target.needsProfileFetch = false
+            if (changed && (this.players[id] === target || this.refs[id] === target)) {
+                updatedMember = true
+            }
+        }
+        let updatedChat = false
+        for (const entry of this.msg_history) {
+            if (entry.type !== 'chat' || entry.data[4] !== id) continue
+            if (entry.data[1] !== profile.username || entry.data[2] !== profile.avatar_url) {
+                entry.data[1] = profile.username
+                entry.data[2] = profile.avatar_url
+                updatedChat = true
+            }
+        }
+        if (this.active) {
+            if (updatedChat) this.renderChat(false)
+            if (updatedMember) {
+                this.updateUI()
+                this.refreshChatSenderStyles()
+            }
+        }
+        return updatedMember || updatedChat
+    }
+
     async #loadProfile(user, generation) {
         const id = user.id
         const present = () => this.players[id] === user || this.refs[id] === user
@@ -483,20 +517,7 @@ export class Room {
             if (result?.success && profile?.id === id && typeof profile.username === 'string' && profile.username.trim()) {
                 user.user = profile
                 user.needsProfileFetch = false
-                let updatedChat = false
-                for (const entry of this.msg_history) {
-                    if (entry.type !== 'chat' || entry.data[4] !== id) continue
-                    if (entry.data[1] !== profile.username || entry.data[2] !== profile.avatar_url) {
-                        entry.data[1] = profile.username
-                        entry.data[2] = profile.avatar_url
-                        updatedChat = true
-                    }
-                }
-                if (updatedChat && this.active) this.renderChat(false)
-                if (this.active && present()) {
-                    this.updateUI()
-                    this.refreshChatSenderStyles()
-                }
+                this.applyUserProfile(profile)
                 return
             }
             if (!present()) return
@@ -663,7 +684,7 @@ export class Room {
 
         const gen = this.ui_generation
         const beatmap = await GetBeatmap(beatmap_id)
-        if (gen !== this.ui_generation || !item_el.isConnected) return
+        if (!beatmap || gen !== this.ui_generation || !item_el.isConnected) return
         title_el.textContent = beatmap.beatmapset.title + ` [${beatmap.version}]`
     }
 
@@ -1040,7 +1061,7 @@ export class Room {
 
     sendNotification(type, level = UNREAD_LEVEL.ALERT) {
         playNotificationSound()
-        const isVisible = this.active && (typeof document.hasFocus !== "function" || document.hasFocus())
+        const isVisible = this.active && document.hasFocus()
         if (!isVisible) {
             setRoomUnread(this.id, level)
         }

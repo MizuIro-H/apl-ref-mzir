@@ -1,6 +1,8 @@
-// Keep the socket, health probe and retry timer under one owner.
-function createChat({ connect, onMessage, retryMs = 1000, timeoutMs = 6000 }) {
-    let socket, opening, checking, timer
+/**
+ * 管理唯一的聊天 WebSocket 连接、Ping/Pong 健康探针、后台心跳与指数退避重连
+ */
+function createChat({ connect, onMessage, retryMs = 1000, timeoutMs = 6000, heartbeatMs = 60000 }) {
+    let socket, opening, checking, timer, heartbeat
     let stopped = false
     let failures = 0
 
@@ -90,7 +92,15 @@ function createChat({ connect, onMessage, retryMs = 1000, timeoutMs = 6000 }) {
     function stop() {
         stopped = true
         clearTimeout(timer)
+        clearInterval(heartbeat)
         socket?.terminate()
+    }
+
+    if (heartbeatMs > 0) {
+        heartbeat = setInterval(() => {
+            if (!stopped) ensure()
+        }, heartbeatMs)
+        heartbeat.unref?.()
     }
 
     open()
