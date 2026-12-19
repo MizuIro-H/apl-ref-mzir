@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { setTimeout as wait } from "node:timers/promises";
 import { readFile } from "node:fs/promises";
 import { describe, it } from "node:test";
 
@@ -1926,5 +1927,71 @@ describe("apl-ref regression fixes", async () => {
         } finally {
             navigator.clipboard.writeText = original;
         }
+    });
+    it("updates ready counts and teams while a joining profile is stalled and ignores late completion after leave", async () => {
+        const r = await openTestRoom(413);
+        const original = window.api.api.GetUser;
+        let resolve;
+        let calls = 0;
+        window.api.api.GetUser = () => { calls++; return new Promise(done => { resolve = done; }); };
+        const send = (name, data) => env.emitEvent(name, { room_id: 413, user_id: 30, ...data });
+        try {
+            send("UserJoined");
+            send("MatchStateChanged", { state: { type: "team_versus", slots: [30, 10, 20] } });
+            send("UserTeamChanged", { team: "blue" });
+            send("UserStatusChanged", { user_id: 20, status: "ready" });
+            await env.flush();
+            assert.equal(r.players[30]?.team, "blue");
+            assert.match(env.byId.get("overview-players").textContent, /1\/3 ready/);
+            assert.equal(calls, 1);
+            send("UserLeft");
+            await env.flush();
+            assert.equal(r.players[30], undefined);
+        } finally {
+            window.api.api.GetUser = original;
+            resolve({ success: true, data: { id: 30, username: "Late" } });
+            await env.flush();
+        }
+        assert.equal(r.players[30], undefined);
+    });
+
+    it("preserves placeholders and recovers after a failed profile lookup without losing live state", async () => {
+        const original = window.api.api.GetUser;
+        let attempts = 0;
+        window.api.api.GetUser = async id => {
+            if (id !== 10) return original(id);
+            if (++attempts === 1) return { success: false, error: "offline" };
+            return { success: true, data: { id, username: "Recovered" } };
+        };
+        try {
+            const r = await openTestRoom(414);
+            assert.equal(r.players[10].user.username, "User #10");
+            env.emitEvent("UserStatusChanged", { room_id: 414, user_id: 20, status: "ready" });
+            env.emitEvent("UserTeamChanged", { room_id: 414, user_id: 10, team: "blue" });
+            await env.flush();
+            assert.match(env.byId.get("overview-players").textContent, /1\/2 ready/);
+            await wait(1150);
+            assert.equal(r.players[10].user.username, "Recovered");
+            assert.equal(r.players[10].team, "blue");
+            assert.equal(attempts, 2);
+        } finally { window.api.api.GetUser = original; }
+    });
+
+    it("continues rendering subsequent slots even with missing profile fields", async () => {
+        const r = await openTestRoom(415);
+        r.players[10].user = undefined;
+        r.players[20].status = "ready";
+        r.updateUI();
+        assert.match(env.byId.get("overview-players").textContent, /1\/2 ready/);
+        assert.equal(env.byId.get("player-list").querySelectorAll(".player-item").length, 2);
+    });
+    it("isolates a malformed mod row and keeps the rest of the room visible", async () => {
+        const r = await openTestRoom(416);
+        r.players[10].mods = [null];
+        r.players[20].status = "ready";
+        r.updateUI();
+        assert.match(env.byId.get("overview-players").textContent, /1\/2 ready/);
+        assert.equal(env.byId.get("player-list").querySelectorAll(".player-item").length, 2);
+        r.players[10].mods = [];
     });
 });

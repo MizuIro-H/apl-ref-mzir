@@ -535,7 +535,7 @@ async function ircStyleUsername(str, targetRoom = room) { // old mode is #145735
     if (str[0] == '#') {
         return parseInt(str.substring(1))
     }
-    return (await targetRoom.GetUser(str, true)).id
+    return (await targetRoom.GetUser(str)).id
 }
 
 async function cmdRunner(room_id, cmd, ...args) {
@@ -618,7 +618,13 @@ async function cmdRunner(room_id, cmd, ...args) {
         targetRoom.addSystemMsg(`Invalid command: ${cmd}`)
         return false
     }
-    let suc = await map[cmd]()
+    let suc
+    try {
+        suc = await map[cmd]()
+    } catch (error) {
+        targetRoom.addSystemMsg(`Command ${cmd} failed. ${error.message}`)
+        return false
+    }
     if (suc != undefined) {
         let x = suc.success ? "Succeded" : "Failed"
         let err = suc.error ?? ""
@@ -1634,7 +1640,10 @@ document.getElementById('invite-player-confirm').addEventListener('click', async
     let user_id = int('popup-invite-userid')
     if (username) {
         const user = (await window.api.api.GetUser(username)).data
-        console.log("wow,", user)
+        if (!user?.id) {
+            setResult('invite-player-result', { success: false, error: 'User lookup failed. Try a user ID.' })
+            return
+        }
         user_id = user.id
     }
     const result = await osu.InvitePlayer(room.id, user_id)

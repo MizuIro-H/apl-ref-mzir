@@ -93,12 +93,21 @@ function setupIpcHandlers(getRefereeClient, { windowControls = null, updateContr
             Authorization: `Bearer ${accessToken}`,
         }
 
-        const x = fetch(url, {
+        return fetch(url, {
             method: "GET",
             headers,
-        }).then(response => response.json())
-        //console.log(x)
-        return x;
+            signal: AbortSignal.timeout(6000)
+        }).then(async response => {
+            if (!response.ok) throw new Error('HTTP ' + response.status)
+            const profile = await response.json()
+            if (!profile?.id || !profile.username) throw new Error('Invalid profile')
+            return profile
+        }).catch(error => {
+            getLogger(["apl-ref", "profiles"]).error("User lookup failed: {reason}", {
+                reason: error.name === "Error" ? error.message : error.name
+            })
+            throw error
+        })
     }))
     ipcMain.handle('GetSelf', createQueryHandler(getRefereeClient, (client) => {
         const accessToken = client.accessToken;

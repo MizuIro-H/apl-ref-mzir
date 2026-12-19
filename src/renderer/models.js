@@ -48,15 +48,19 @@ function hideRoomActions() {
     document.getElementById('room-name').textContent = "APL Ref Client"
 }
 
+function placeholder(id) {
+    return { id, username: 'User #' + id, avatar_url: '' }
+}
+
 export class User {
     constructor(id, user, team, mods, style, status, needsProfileFetch = false) {
         this.id = id; // user id
-        this.user = user // user json from api
+        this.user = user?.username ? user : placeholder(id)
         this.team = team // team: "red", "blue", "none"
         this.mods = mods; // array of Mods (mod acronym, settings)
         this.style = style; // idek man it's freestyle
         this.status = status // spectating or idle or playing or whatever
-        this.needsProfileFetch = Boolean(needsProfileFetch)
+        this.needsProfileFetch = Boolean(needsProfileFetch || !user?.username)
     }
 }
 
@@ -111,32 +115,21 @@ export class Room {
 
         for (const ref of resp.referees ?? []) {
             this.ref_ids.add(Number(ref.user_id))
-            this.GetUser(ref.user_id, 'ref').then(() => {
-                if (this.active) {
-                    this.updateUI()
-                    this.refreshChatSenderStyles()
-                }
-            })
+            this.trackUser(ref.user_id, 'ref')
         }
         // 同步预填充玩家状态/队伍/Mods，确保立即拆窗快照不会丢失玩家列表
         for (const p of resp.players) {
             this.known_teams[p.user_id] = p.team ?? "none"
             this.players[p.user_id] = new User(
                 p.user_id,
-                { id: p.user_id, username: `User #${p.user_id}`, avatar_url: "" },
+                placeholder(p.user_id),
                 p.team ?? "none",
                 p.mods ?? [],
                 p.style ?? null,
                 p.status,
                 true
             )
-            this.GetUser(p.user_id, true).then(() => {
-                if (!this.players[p.user_id]) return
-                if (this.active) {
-                    this.updateUI()
-                    this.refreshChatSenderStyles()
-                }
-            })
+            this.trackUser(p.user_id, true)
         }
         this.type = resp.state.type ?? "head_to_head"
         this.queue_mode = resp.queue_mode ?? "host_only"
@@ -202,23 +195,13 @@ export class Room {
         }
         for (const p of Object.values(room.players)) {
             if (p.needsProfileFetch) {
-                room.GetUser(p.id, true).then(() => {
-                    if (room.active) {
-                        room.updateUI()
-                        room.refreshChatSenderStyles()
-                    }
-                })
+                room.trackUser(p.id, true)
             }
         }
         for (const rid of room.ref_ids) {
             const existingRef = room.refs[rid]
             if (!existingRef || existingRef.needsProfileFetch) {
-                room.GetUser(rid, 'ref').then(() => {
-                    if (room.active) {
-                        room.updateUI()
-                        room.refreshChatSenderStyles()
-                    }
-                })
+                room.trackUser(rid, 'ref')
             }
         }
 
@@ -419,12 +402,7 @@ export class Room {
         }
 
         for (const ref of resp.referees ?? []) {
-            this.GetUser(ref.user_id, 'ref').then(() => {
-                if (this.active) {
-                    this.updateUI()
-                    this.refreshChatSenderStyles()
-                }
-            })
+            this.trackUser(ref.user_id, 'ref')
         }
         for (const p of resp.players) {
             this.known_teams[p.user_id] = p.team ?? "none"
@@ -437,7 +415,7 @@ export class Room {
             } else {
                 this.players[p.user_id] = new User(
                     p.user_id,
-                    { id: p.user_id, username: `User #${p.user_id}`, avatar_url: "" },
+                    placeholder(p.user_id),
                     p.team ?? "none",
                     p.mods ?? [],
                     p.style ?? null,
@@ -445,13 +423,7 @@ export class Room {
                     true
                 )
             }
-            this.GetUser(p.user_id, true).then(() => {
-                if (!this.players[p.user_id]) return
-                if (this.active) {
-                    this.updateUI()
-                    this.refreshChatSenderStyles()
-                }
-            })
+            this.trackUser(p.user_id, true)
         }
 
         this.fetchChannelMessages(false)
@@ -466,31 +438,61 @@ export class Room {
         return this.mode
     }
 
-    async GetUser(user_id, role = false) {
-        user_id = idFromUsername(user_id, this.players, this.refs) ?? idFromUsername(user_id, this.user_cache) ?? user_id
-        let existing = this.players[user_id] ?? this.refs[user_id] ?? this.user_cache[user_id]
-        if (existing != undefined && !existing.needsProfileFetch) {
-            if (role === true) this.players[existing.id] = existing
-            if (role === 'ref') this.refs[existing.id] = existing
-            this.user_cache[existing.id] = existing
-            return existing
+    // Membership is authoritative immediately. HTTP responses only enrich the profile.
+    trackUser(id, role = false) {
+        const user = this.players[id] ?? this.refs[id] ?? this.user_cache[id] ??
+            new User(id, placeholder(id), "none", [], null, role === 'ref' ? "referee" : null, true)
+        if (role === true) this.players[id] = user
+        if (role === 'ref') this.refs[id] = user
+        this.user_cache[id] = user
+        if (user.needsProfileFetch && !user.profileRequest) {
+            user.profileRequest = this.#loadProfile(user).finally(() => { user.profileRequest = null })
         }
-        console.log("grabbing new player!!", user_id, role)
-        const profile = (await window.api.api.GetUser(user_id)).data
-        if (existing != undefined) {
-            existing.user = profile
-            existing.needsProfileFetch = false
-            this.user_cache[existing.id] = existing
-            if (role === true) this.players[existing.id] = existing
-            if (role === 'ref') this.refs[existing.id] = existing
-            return existing
+        return user
+    }
+
+    async #loadProfile(user) {
+        const id = user.id
+        const present = () => this.players[id] === user || this.refs[id] === user
+        for (const delay of [0, 1000, 4000]) {
+            if (delay) {
+                await new Promise(resolve => setTimeout(resolve, delay))
+                if (!present()) return
+            }
+            let result
+            try {
+                result = await window.api.api.GetUser(id)
+            } catch {
+                result = { success: false }
+            }
+            const profile = result?.data
+            if (result?.success && profile?.id === id && typeof profile.username === 'string' && profile.username.trim()) {
+                user.user = profile
+                user.needsProfileFetch = false
+                if (this.active && present()) {
+                    this.updateUI()
+                    this.refreshChatSenderStyles()
+                }
+                return
+            }
+            if (!present()) return
         }
-        let ret = new User(profile.id, profile, "none", [], null, role === 'ref' ? "referee" : null, false)
-        this.user_cache[profile.id] = ret
-        if (role === true) this.players[profile.id] = ret
-        if (role === 'ref') this.refs[profile.id] = ret
-        console.log(ret)
-        return ret
+        console.error('Player profile unavailable after 3 attempts. Keeping placeholder.')
+    }
+
+    async GetUser(id, role = false) {
+        if (typeof id === 'string') {
+            const cached = idFromUsername(id, this.players, this.refs) ?? idFromUsername(id, this.user_cache)
+            if (cached != null) return this.trackUser(Number(cached), role)
+            const result = await window.api.api.GetUser(id)
+            const profile = result?.data
+            if (!result?.success || !profile?.id || !profile.username) throw new Error('User lookup failed')
+            this.user_cache[profile.id] ??= new User(profile.id, profile, "none", [], null, null)
+            return this.trackUser(profile.id, role)
+        }
+        const user = this.trackUser(id, role)
+        if (!this.players[id] && !this.refs[id]) await user.profileRequest
+        return user
     }
 
     /**
@@ -678,10 +680,7 @@ export class Room {
         emptyEl.classList.toggle("hidden", hasReq || hasPlayerMods)
     }
 
-    async #addVerboseMods(user_id, mods) {
-        const gen = this.ui_generation
-        let user = await this.GetUser(user_id, true)
-        if (!this.active || gen !== this.ui_generation) return
+    #addVerboseMods(user_id, mods, name) {
         const verboseMods = document.getElementById("mods-verbose-container");
         const cur = verboseMods.querySelector(`[data-user_id="${user_id}"]`)
         const template = document.getElementById("player-mods-verbose");
@@ -696,7 +695,7 @@ export class Room {
             let res = this.#addModSettingUI(mod_list, mod, mod_template)
             empty = empty && res.empty
             let undefault_settings = res.undefault_settings
-            if (undefault_settings) user_div.textContent = user != undefined ? user.user.username : user_id
+            if (undefault_settings) user_div.textContent = name
         }
         if (empty) {
             if (cur != null) cur.remove()
@@ -1093,12 +1092,16 @@ export class Room {
                 if (slotEl) slotEl.textContent = `#${slotNumber}`
                 document.getElementById("player-list").appendChild(clone)
             } else {
-                const isRef = player.status === "referee"
-                this.#addPlayer(player.id, player.status, player.user.username, player.team, isRef, slotNumber)
-                const playerDiv = document.querySelector(`[data-user_id="${player.id}"]`)
-                let mod_str = (player.mods ?? []).map(item => item.acronym).join(" ")
-                playerDiv.querySelector(".player-mods").textContent = mod_str ? mod_str : "N/A"
-                this.#addVerboseMods(player.id, player.mods ?? [])
+                const name = player.user?.username || placeholder(pid).username
+                try {
+                    this.#addPlayer(player.id, player.status, name, player.team ?? "none", player.status === "referee", slotNumber)
+                    const playerDiv = document.querySelector(`[data-user_id="${player.id}"]`)
+                    const mods = player.mods ?? []
+                    playerDiv.querySelector(".player-mods").textContent = mods.map(item => item.acronym).join(" ") || "N/A"
+                    this.#addVerboseMods(player.id, mods, name)
+                } catch (error) {
+                    console.error('Failed to render player slot ' + slotNumber, error)
+                }
             }
         }
 
@@ -1216,8 +1219,7 @@ export class EventQueue {
             try {
                 switch (ev.name) {
                 case "UserJoined": {
-                    const user = await this.room.GetUser(data.user_id, true)
-                    console.log(user.user.username, "has joined!!")
+                    const user = this.room.trackUser(data.user_id, true)
                     if (user.status != "referee") {
                         user.status = "idle"
                         user.team = "none"
@@ -1246,7 +1248,7 @@ export class EventQueue {
                 } break;
                 case "RefereeAdded": {
                     this.room.ref_ids.add(Number(data.user_id))
-                    const user = await this.room.GetUser(data.user_id, 'ref')
+                    const user = this.room.trackUser(data.user_id, 'ref')
                     user.status = "referee"
                     refreshSenderColors = true
                 } break;
@@ -1379,8 +1381,8 @@ export class EventQueue {
                     this.room.sendNotification("completed")
                 } break;
                 case "RollCompleted": {
-                    let user = await this.room.GetUser(data.user_id)
-                    this.room.addSystemMsg(`${user.user.username} rolled ${data.result}/${data.max}`)
+                    const user = this.room.trackUser(data.user_id)
+                    this.room.addSystemMsg(`${user.user?.username ?? placeholder(data.user_id).username} rolled ${data.result}/${data.max}`)
                 } break;
                 }
                 this.room.updateMode()
