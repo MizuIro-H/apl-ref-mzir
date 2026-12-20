@@ -146,4 +146,4 @@ jobs:
               --generate-notes \
               $LATEST_FLAG
           fi
-          gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json tagName,name,isDraft,isLatest,url,assets
+          gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json tagName,name,isDraft,publishedAt,url,assets
