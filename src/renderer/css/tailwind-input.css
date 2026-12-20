@@ -638,6 +638,88 @@ input[type="number"]:disabled {
     background: rgba(255, 255, 255, 0.1);
     color: #ffffff;
   }
+
+  /* 倒计时说明预设按钮 */
+  .timer-preset-btn {
+    font-size: 0.7rem;
+    font-weight: 600;
+    padding: 3px 6px;
+    border-radius: 4px;
+    border: 1px solid #d1d5db;
+    background: #f3f4f6;
+    color: #374151;
+    cursor: pointer;
+    text-align: center;
+    white-space: nowrap;
+  }
+  .timer-preset-btn:hover {
+    background: #e5e7eb;
+  }
+  .dark .timer-preset-btn {
+    border-color: #4b5563;
+    background: #374151;
+    color: #e5e7eb;
+  }
+  .dark .timer-preset-btn:hover {
+    background: #4b5563;
+  }
+  .timer-preset-red {
+    border-color: #fca5a5;
+    background: #fee2e2;
+    color: #991b1b;
+  }
+  .timer-preset-red:hover {
+    background: #fecaca;
+  }
+  .dark .timer-preset-red {
+    border-color: rgba(239, 68, 68, 0.45);
+    background: rgba(185, 28, 28, 0.25);
+    color: #fca5a5;
+  }
+  .dark .timer-preset-red:hover {
+    background: rgba(185, 28, 28, 0.4);
+  }
+  .timer-preset-blue {
+    border-color: #93c5fd;
+    background: #dbeafe;
+    color: #1e40af;
+  }
+  .timer-preset-blue:hover {
+    background: #bfdbfe;
+  }
+  .dark .timer-preset-blue {
+    border-color: rgba(59, 130, 246, 0.45);
+    background: rgba(29, 78, 216, 0.25);
+    color: #93c5fd;
+  }
+  .dark .timer-preset-blue:hover {
+    background: rgba(29, 78, 216, 0.4);
+  }
+  .timer-preset-active {
+    background: #2563eb;
+    border-color: #2563eb;
+    color: #ffffff;
+  }
+  .timer-preset-active:hover {
+    background: #1d4ed8;
+  }
+  .timer-preset-red.timer-preset-active,
+  .dark .timer-preset-red.timer-preset-active {
+    background: #dc2626;
+    border-color: #dc2626;
+    color: #ffffff;
+  }
+  .timer-preset-blue.timer-preset-active,
+  .dark .timer-preset-blue.timer-preset-active {
+    background: #2563eb;
+    border-color: #2563eb;
+    color: #ffffff;
+  }
+  .dark .timer-preset-active {
+    background: #2563eb;
+    border-color: #3b82f6;
+    color: #ffffff;
+  }
 }
 
 /* 聊天用户名队伍/裁判着色 */

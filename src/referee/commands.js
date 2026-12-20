@@ -1,4 +1,4 @@
-const CMDS_SET = new Set(["Ping", "MakeRoom", "JoinRoom", "CloseRoom", "InvitePlayer", "KickPlayer", "BanUser", "AddReferee", "RemoveReferee", "ListRooms", "ChangeRoomSettings", "EditCurrentPlaylistItem", "AddPlaylistItem", "EditPlaylistItem", "RemovePlaylistItem", "Roll", "MoveUser", "SetLockState", "StartMatch", "StopMatchCountdown", "AbortMatch"]);
+const CMDS_SET = new Set(["Ping", "MakeRoom", "JoinRoom", "CloseRoom", "InvitePlayer", "KickPlayer", "BanUser", "AddReferee", "RemoveReferee", "ListRooms", "ChangeRoomSettings", "EditCurrentPlaylistItem", "AddPlaylistItem", "EditPlaylistItem", "RemovePlaylistItem", "Roll", "MoveUser", "SetLockState", "StartMatch", "StopMatchCountdown", "AbortMatch", "StartTimer", "StopTimer"]);
 
 const COMMANDS = { // i realize this might be bad form?
     Ping(message){return this.connection.invoke("Ping", message)},
@@ -22,5 +22,7 @@ const COMMANDS = { // i realize this might be bad form?
     StartMatch(roomId,request){return this.connection.invoke("StartMatch", roomId,request)},
     StopMatchCountdown(roomId){return this.connection.invoke("StopMatchCountdown", roomId)},
     AbortMatch(roomId){return this.connection.invoke("AbortMatch", roomId)},
+    StartTimer(roomId,request){return this.connection.invoke("StartTimer", roomId,request)},
+    StopTimer(roomId){return this.connection.invoke("StopTimer", roomId)},
 }
 module.exports = { COMMANDS, CMDS_SET }

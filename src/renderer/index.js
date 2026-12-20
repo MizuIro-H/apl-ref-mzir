@@ -208,6 +208,7 @@ function showRoom(targetRoom) {
     room.updateUI()
     room.renderChat(true)
     renderRoomScores(room)
+    syncRefreshButtonTitle()
     if (IS_DETACHED_WINDOW) {
         document.title = `${room.name} (#${room.id}) - APL Ref Client`
     }
@@ -222,7 +223,6 @@ function removeRoomLocal(targetRoom) {
     if (!targetRoom) return
     const id = targetRoom.id
     const wasActive = room === targetRoom
-    targetRoom.stopTimer(true)
     targetRoom.stopServerCountdown()
     delete rooms[id]
     setRoomUnread(id, UNREAD_LEVEL.NONE)
@@ -236,6 +236,7 @@ function removeRoomLocal(targetRoom) {
     if (wasActive) {
         targetRoom.hideUI()
         room = null
+        syncRefreshButtonTitle()
     } else {
         refreshRoomList()
     }
@@ -314,7 +315,6 @@ async function detachRoomById(id, bounds = null) {
         }
         const target = rooms[numId]
         const wasActive = room === target
-        const prevTimerEndAt = target.timer_end_at
         const prevServerCountdowns = Array.from(target.server_countdowns.values()).map(cd => ({ ...cd }))
         target.pauseTimersForTransfer()
         if (wasActive) target.chat_draft = chatInputEl.value
@@ -322,12 +322,9 @@ async function detachRoomById(id, bounds = null) {
         const res = await window.api.windows.DetachRoom(numId, snapshot, bounds)
         if (!res?.success) {
             // 拆出失败时恢复定时器，避免丢失
-            if (prevTimerEndAt && prevTimerEndAt > Date.now()) {
-                target.startTimer(Math.ceil((prevTimerEndAt - Date.now()) / 1000), { announceStart: false, endAt: prevTimerEndAt })
-            }
             for (const cd of prevServerCountdowns) {
                 if (cd.endAt > Date.now()) {
-                    target.startServerCountdown((cd.endAt - Date.now()) / 1000, cd.type, cd.id, cd.endAt)
+                    target.startServerCountdown((cd.endAt - Date.now()) / 1000, cd.type, cd.id, cd.endAt, cd.reason ?? "")
                 }
             }
             showToast(`Failed to pop out room ${numId}: ${res?.error ?? 'Unknown error'}`)
@@ -343,6 +340,7 @@ async function detachRoomById(id, bounds = null) {
             } else {
                 target.hideUI()
                 room = null
+                syncRefreshButtonTitle()
             }
         }
     } finally {
@@ -473,9 +471,17 @@ document.getElementById('room-badge').addEventListener('click', () => {
 
 let manualRefreshing = false
 
+function syncRefreshButtonTitle() {
+    const btn = document.getElementById('refresh-room-btn')
+    if (!btn) return
+    btn.title = room
+        ? 'Reconnect and sync all rooms. Shift + click to reload profiles for this room.'
+        : 'Reconnect and sync all rooms. Shift + click to reload all profiles.'
+}
+
 async function refreshClient(target, hard) {
     if (manualRefreshing) return
-    const btn = document.getElementById(target ? 'refresh-room-btn' : 'refresh-home-btn')
+    const btn = document.getElementById('refresh-room-btn')
     btn.disabled = true
     btn.textContent = 'Refreshing…'
     manualRefreshing = true
@@ -499,11 +505,9 @@ async function refreshClient(target, hard) {
     }
 }
 
-document.getElementById('refresh-room-btn').addEventListener('click', event => {
-    if (room) return refreshClient(room, !!event.shiftKey)
-})
-document.getElementById('refresh-home-btn').addEventListener('click', event =>
-    refreshClient(null, !!event.shiftKey))
+document.getElementById('refresh-room-btn').addEventListener('click', event =>
+    refreshClient(room ?? null, !!event.shiftKey))
+syncRefreshButtonTitle()
 
 function switchRoom(id) {
     if (isRoomDetached(id)) {
@@ -583,11 +587,30 @@ async function cmdRunner(room_id, cmd, ...args) {
             return osu.EditCurrentPlaylistItem(room_id, { allowed_mods: mods })
         },
         "timer": () => {
-            targetRoom.startTimer(parseInt(args[0]))
+            const duration = args[0] !== undefined ? Number(args[0]) : 30
+            if (
+                (args[0] !== undefined && !/^\d+$/.test(args[0])) ||
+                !Number.isSafeInteger(duration) ||
+                duration <= 0
+            ) {
+                targetRoom.addSystemMsg('Usage: !mp timer [seconds] [reason]')
+                return
+            }
+            const reason = args.slice(1).join(' ').trim()
+            return targetRoom.startTimer(duration, reason)
         },
-        "aborttimer": () => {
-            osu.StopMatchCountdown(room_id)
-            targetRoom.stopTimer()
+        "aborttimer": async () => {
+            const hasMatchStart = targetRoom.hasServerCountdownType("match_start") || targetRoom.status === "Countdown"
+            const hasTimer = targetRoom.hasServerCountdownType("timer")
+            if (hasMatchStart && hasTimer) {
+                const [matchRes, timerRes] = await Promise.all([
+                    osu.StopMatchCountdown(room_id),
+                    targetRoom.stopTimer()
+                ])
+                return !matchRes?.success ? matchRes : timerRes
+            }
+            if (hasMatchStart) return osu.StopMatchCountdown(room_id)
+            return targetRoom.stopTimer()
         },
         "kick": async () => { return osu.KickPlayer(room_id, await ircStyleUsername(args[0], targetRoom)) },
         "ban": async () => { return osu.BanUser(room_id, await ircStyleUsername(args[0], targetRoom)) },
@@ -1443,6 +1466,7 @@ document.getElementById('home-button').addEventListener('click', async () => {
         room.hideUI()
         room = undefined
     }
+    syncRefreshButtonTitle()
 })
 
 // Refresh Room List
@@ -1916,11 +1940,44 @@ document.getElementById('change-settings-btn').addEventListener('click', async (
 
 // ── Match Control ──────────────────────────────────────────────────────────
 
+const timerReasonInput = document.getElementById('timer-reason-input')
+const timerReasonClearBtn = document.getElementById('timer-reason-clear')
+const timerReasonPresetBtns = document.getElementById('timer-reason-presets')?.querySelectorAll('.timer-preset-btn') ?? []
+
+function syncTimerReasonUI() {
+    const current = timerReasonInput?.value?.trim() ?? ''
+    timerReasonClearBtn?.classList.toggle('hidden', !current)
+    for (const btn of timerReasonPresetBtns) {
+        btn.classList.toggle('timer-preset-active', current !== '' && current === btn.dataset.timerReason)
+    }
+}
+
+timerReasonInput?.addEventListener('input', syncTimerReasonUI)
+timerReasonClearBtn?.addEventListener('click', () => {
+    if (!timerReasonInput) return
+    timerReasonInput.value = ''
+    syncTimerReasonUI()
+})
+for (const btn of timerReasonPresetBtns) {
+    btn.addEventListener('click', () => {
+        if (!timerReasonInput) return
+        const preset = btn.dataset.timerReason ?? ''
+        timerReasonInput.value = timerReasonInput.value.trim() === preset ? '' : preset
+        syncTimerReasonUI()
+    })
+}
+
 const timer_times = [120, 90, 60]
 const start_times = [10, 5, 0]
 for (let t of timer_times) {
     document.getElementById(`timer-${t}`).addEventListener('click', async () => {
-        room?.startTimer(t)
+        if (!room) return
+        const reason = timerReasonInput ? timerReasonInput.value.trim() : ''
+        const res = await room.startTimer(t, reason)
+        if (res?.success !== false && timerReasonInput && reason) {
+            timerReasonInput.value = ''
+            syncTimerReasonUI()
+        }
     })
 }
 
@@ -1934,7 +1991,7 @@ for (let t of start_times) {
 }
 
 document.getElementById('stop-countdown-btn').addEventListener('click', async () => {
-    room?.stopTimer()
+    await room?.stopTimer()
 })
 
 document.getElementById('abort-match-btn').addEventListener('click', async () => {

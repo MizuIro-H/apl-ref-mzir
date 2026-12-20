@@ -213,8 +213,9 @@ function setupEnvironment() {
         "make-ruleset-id", "make-beatmap-id", "make-room-name",
         "make-room-max-participants", "make-room-unlimited", "make-room-slots-error",
         "join-room-btn", "join-room-id", "change-settings-btn", "timer-120",
-        "timer-90", "timer-60", "start-10", "start-5", "start-0",
-        "stop-countdown-btn", "abort-match-btn", "close-room-btn", "refresh-room-btn", "refresh-home-btn", "chat-send-btn",
+        "timer-90", "timer-60", "timer-reason-input", "timer-reason-clear", "timer-reason-presets",
+        "start-10", "start-5", "start-0",
+        "stop-countdown-btn", "abort-match-btn", "close-room-btn", "refresh-room-btn", "chat-send-btn",
         "chat-input", "ping-btn", "home-button", "refresh-room-list", "room-setup",
         "room-actions", "room-badge", "navbar-room-controls", "room-name",
         "cur-match-type", "cur-match-status", "player-list", "playlist-items",
@@ -237,6 +238,14 @@ function setupEnvironment() {
         "update-banner", "update-banner-text", "update-banner-download", "update-banner-dismiss"
     ];
     for (const id of ids) reg(makeEl("div", id));
+    byId.get("timer-reason-clear").classList.add("hidden");
+    const timerPresetsContainer = byId.get("timer-reason-presets");
+    for (const preset of ["Red Ban", "Blue Ban", "Red Pick", "Blue Pick", "Red Timeout", "Blue Timeout", "Ready Phase"]) {
+        const btn = makeEl("button", "", ["timer-preset-btn"]);
+        btn.dataset.timerReason = preset;
+        btn.textContent = preset;
+        timerPresetsContainer.appendChild(btn);
+    }
 
     for (const modalId of ["add-playlist-modal", "edit-playlist-modal", "invite-player-modal", "invite-ref-modal"]) {
         byId.get(modalId).appendChild(makeEl("div", "", ["modal-content"]));
@@ -470,9 +479,23 @@ function setupEnvironment() {
             sentCommands.push(["StartMatch", id, req]);
             return { success: true, data: {} };
         },
-        StopMatchCountdown: async () => ({ success: true, data: {} }),
+        StopMatchCountdown: async (id) => {
+            sentCommands.push(["StopMatchCountdown", id]);
+            return { success: true, data: {} };
+        },
         AbortMatch: async (id) => {
             sentCommands.push(["AbortMatch", id]);
+            return { success: true, data: {} };
+        },
+        StartTimer: async (id, req) => {
+            sentCommands.push(["StartTimer", id, req]);
+            if (typeof apiState.startTimerImpl === "function") {
+                return await apiState.startTimerImpl(id, req);
+            }
+            return { success: true, data: {} };
+        },
+        StopTimer: async (id) => {
+            sentCommands.push(["StopTimer", id]);
             return { success: true, data: {} };
         }
     };
@@ -1316,12 +1339,24 @@ describe("apl-ref regression fixes", async () => {
         assert.ok(playerItems[0].querySelector(".player-status").classList.contains("status-badge-ready"));
         assert.ok(playerItems[2].querySelector(".player-status").classList.contains("status-badge-spectating"));
 
-        // Local timer remaining badge
+        // Native server timer buttons & CountdownStarted/CountdownStopped (type="timer")
+        env.sentCommands.length = 0;
         await env.byId.get("timer-120").click();
+        assert.deepEqual(env.sentCommands, [["StartTimer", 201, { duration: 120 }]]);
+        env.emitEvent("CountdownStarted", { room_id: 201, countdown_id: 8, seconds: 120, type: "timer" });
+        await env.flush();
         assert.strictEqual(env.byId.get("overview-timer").textContent, "Timer 02:00");
         assert.ok(!env.byId.get("overview-timer").classList.contains("hidden"));
+
+        env.sentCommands.length = 0;
         await env.byId.get("stop-countdown-btn").click();
+        assert.deepEqual(env.sentCommands, [["StopTimer", 201]]);
+        env.sentCommands.length = 0;
+        env.emitEvent("CountdownStopped", { room_id: 201, countdown_id: 8, type: "timer" });
+        await env.flush();
         assert.ok(env.byId.get("overview-timer").classList.contains("hidden"));
+        // CountdownStopped 仅清理本地状态，绝不能回环再次发送 StopTimer
+        assert.deepEqual(env.sentCommands, []);
 
         // Server CountdownStarted & CountdownStopped
         env.emitEvent("CountdownStarted", { room_id: 201, countdown_id: 9, seconds: 10, type: "match_start" });
@@ -2088,19 +2123,20 @@ describe("apl-ref regression fixes", async () => {
         };
         try {
             const refresh = env.byId.get("refresh-room-btn");
+            assert.match(refresh.title, /this room/);
             await refresh.click();
             await refresh.click({ shiftKey: true });
             assert.deepEqual(calls[0], [417, { hard: false, ids: [] }]);
             assert.deepEqual(calls[1], [417, { hard: true, ids: [10, 20, 1] }]);
             await env.byId.get("home-button").click();
-            const home = env.byId.get("refresh-home-btn");
-            await home.click();
-            await home.click({ shiftKey: true });
+            assert.match(refresh.title, /all profiles/);
+            await refresh.click();
+            await refresh.click({ shiftKey: true });
             assert.deepEqual(calls.slice(2), [[null, { hard: false, ids: [] }], [null, { hard: true, ids: [] }]]);
             assert.equal(window.room(), undefined);
             assert.equal(r.active, false);
             assert.match(env.byId.get("toast").textContent, /Partial refresh.*chat connection/);
-            assert.equal(home.disabled, false);
+            assert.equal(refresh.disabled, false);
         } finally { window.api.windows.ForceRefreshAllRooms = prevForceRefresh; }
     });
 
@@ -2483,5 +2519,206 @@ describe("apl-ref regression fixes", async () => {
         } finally {
             window.api.api.GetScores = origGetScores;
         }
+    });
+
+    it("supports native !mp timer with default duration, reason, coexistence, and detach/reattach", async () => {
+        env.apiState.joinResponses[426] = {
+            success: true,
+            data: {
+                room_id: 426,
+                chat_channel_id: 9426,
+                name: "Native Timer Room",
+                password: "",
+                queue_mode: "host_only",
+                max_participants: 4,
+                state: { type: "head_to_head", locked: false, slots: [10, 20, null, null] },
+                players: [
+                    { user_id: 10, team: "none", mods: [], status: "ready" },
+                    { user_id: 20, team: "none", mods: [], status: "ready" }
+                ],
+                referees: [{ user_id: 1 }],
+                playlist: []
+            }
+        };
+        window.switchRoom(426);
+        await env.flush();
+
+        const sendChat = async (text) => {
+            env.byId.get("chat-input").value = text;
+            await env.byId.get("chat-send-btn").click();
+            await env.flush();
+        };
+
+        // 非法时长被拦截，不发 StartTimer
+        env.sentCommands.length = 0;
+        await sendChat("!mp timer 0");
+        await sendChat("!mp timer 1.5");
+        await sendChat("!mp timer abc");
+        assert.equal(env.sentCommands.some(c => c[0] === "StartTimer"), false);
+
+        // 支持默认 30s（含全角感叹号）、纯秒数、带 reason
+        env.sentCommands.length = 0;
+        await sendChat("！mp timer");
+        await sendChat("!mp timer 90 Pick Map");
+        assert.deepEqual(
+            env.sentCommands.filter(c => c[0] === "StartTimer"),
+            [
+                ["StartTimer", 426, { duration: 30 }],
+                ["StartTimer", 426, { duration: 90, reason: "Pick Map" }]
+            ]
+        );
+
+        // 服务端下发 timer 与 match_start 并存，且新 timer 自动替代旧 timer
+        env.emitEvent("CountdownStarted", { room_id: 426, countdown_id: 50, seconds: 60, type: "timer", reason: "Warmup" });
+        env.emitEvent("CountdownStarted", { room_id: 426, countdown_id: 51, seconds: 90, type: "timer", reason: "Pick Map" });
+        env.emitEvent("CountdownStarted", { room_id: 426, countdown_id: 52, seconds: 10, type: "match_start" });
+        await env.flush();
+        assert.equal(env.byId.get("overview-timer").textContent, "Pick Map 01:30");
+        assert.equal(env.byId.get("overview-start-countdown").textContent, "Start 00:10");
+        assert.equal(env.byId.get("cur-match-status").textContent, "Countdown");
+        assert.equal(window.rooms()[426].server_countdowns.has("id:50"), false);
+
+        // 拆窗并合回后保留 timer reason 与 match_start 倒计时
+        await window.detachRoomById(426);
+        const snap426 = env.windowCalls.find(c => c[0] === "DetachRoom" && c[1] === 426)[2];
+        await env.emitRoomReattached({ roomId: 426, snapshot: snap426 });
+        await env.flush();
+        assert.match(env.byId.get("overview-timer").textContent, /^Pick Map 01:(?:29|30)$/);
+        assert.match(env.byId.get("overview-start-countdown").textContent, /^Start 00:(?:09|10)$/);
+
+        // 停止 timer 不影响 match_start，也不回环发送 StopTimer
+        env.sentCommands.length = 0;
+        env.emitEvent("CountdownStopped", { room_id: 426, countdown_id: 51, type: "timer" });
+        await env.flush();
+        assert.ok(env.byId.get("overview-timer").classList.contains("hidden"));
+        assert.ok(!env.byId.get("overview-start-countdown").classList.contains("hidden"));
+        assert.equal(env.byId.get("cur-match-status").textContent, "Countdown");
+        assert.deepEqual(env.sentCommands, []);
+
+        // 清理残留定时器
+        env.emitEvent("CountdownStopped", { room_id: 426, countdown_id: 52, type: "match_start" });
+        await env.flush();
+    });
+
+    it("routes !mp aborttimer by active countdown type without looping on stop or close", async () => {
+        env.apiState.joinResponses[427] = {
+            success: true,
+            data: {
+                room_id: 427,
+                chat_channel_id: 9427,
+                name: "AbortTimer Dispatch Room",
+                password: "",
+                queue_mode: "host_only",
+                max_participants: 4,
+                state: { type: "head_to_head", locked: false, slots: [10, 20, null, null] },
+                players: [
+                    { user_id: 10, team: "none", mods: [], status: "ready" },
+                    { user_id: 20, team: "none", mods: [], status: "ready" }
+                ],
+                referees: [{ user_id: 1 }],
+                playlist: []
+            }
+        };
+        window.switchRoom(427);
+        await env.flush();
+
+        const sendChat = async (text) => {
+            env.byId.get("chat-input").value = text;
+            await env.byId.get("chat-send-btn").click();
+            await env.flush();
+        };
+
+        // 仅 timer 活跃 -> 只发 StopTimer
+        env.emitEvent("CountdownStarted", { room_id: 427, countdown_id: 60, seconds: 60, type: "timer" });
+        await env.flush();
+        env.sentCommands.length = 0;
+        await sendChat("!mp aborttimer");
+        assert.deepEqual(env.sentCommands, [["StopTimer", 427]]);
+
+        // timer + match_start 并存 -> 两者都停
+        env.emitEvent("CountdownStarted", { room_id: 427, countdown_id: 61, seconds: 10, type: "match_start" });
+        await env.flush();
+        env.sentCommands.length = 0;
+        await sendChat("!mp aborttimer");
+        assert.deepEqual(env.sentCommands, [
+            ["StopMatchCountdown", 427],
+            ["StopTimer", 427]
+        ]);
+
+        // 仅 match_start 活跃 -> 只发 StopMatchCountdown
+        env.emitEvent("CountdownStopped", { room_id: 427, countdown_id: 60, type: "timer" });
+        await env.flush();
+        env.sentCommands.length = 0;
+        await sendChat("!mp aborttimer");
+        assert.deepEqual(env.sentCommands, [["StopMatchCountdown", 427]]);
+
+        // 被踢出房间仅清本地倒计时，不反向向服务端发 StopTimer
+        env.sentCommands.length = 0;
+        env.emitEvent("UserKicked", { room_id: 427, kicked_user_id: 1 });
+        await env.flush();
+        assert.deepEqual(env.sentCommands, []);
+    });
+
+    it("sends selected timer reason presets with sidebar buttons and clears only on success", async () => {
+        env.apiState.joinResponses[428] = {
+            success: true,
+            data: {
+                room_id: 428,
+                chat_channel_id: 9428,
+                name: "Timer Presets Room",
+                password: "",
+                queue_mode: "host_only",
+                max_participants: 4,
+                state: { type: "team_versus", locked: false, slots: [10, 20, null, null] },
+                players: [
+                    { user_id: 10, team: "red", mods: [], status: "ready" },
+                    { user_id: 20, team: "blue", mods: [], status: "ready" }
+                ],
+                referees: [{ user_id: 1 }],
+                playlist: []
+            }
+        };
+        window.switchRoom(428);
+        await env.flush();
+
+        const reasonInput = env.byId.get("timer-reason-input");
+        const clearBtn = env.byId.get("timer-reason-clear");
+        const presetBtns = env.byId.get("timer-reason-presets").querySelectorAll(".timer-preset-btn");
+        const redPickBtn = presetBtns.find(b => b.dataset.timerReason === "Red Pick");
+        const readyBtn = presetBtns.find(b => b.dataset.timerReason === "Ready Phase");
+
+        // 点击预设填入并高亮，再次点击同一个预设取消选中
+        await redPickBtn.click();
+        assert.equal(reasonInput.value, "Red Pick");
+        assert.ok(redPickBtn.classList.contains("timer-preset-active"));
+        assert.ok(!clearBtn.classList.contains("hidden"));
+        await redPickBtn.click();
+        assert.equal(reasonInput.value, "");
+        assert.ok(!redPickBtn.classList.contains("timer-preset-active"));
+        assert.ok(clearBtn.classList.contains("hidden"));
+
+        // 选中 Ready Phase 后点击 90s，携带 reason 发送并在成功后清空输入框
+        await readyBtn.click();
+        env.sentCommands.length = 0;
+        await env.byId.get("timer-90").click();
+        assert.deepEqual(env.sentCommands, [["StartTimer", 428, { duration: 90, reason: "Ready Phase" }]]);
+        assert.equal(reasonInput.value, "");
+        assert.ok(!readyBtn.classList.contains("timer-preset-active"));
+        assert.ok(clearBtn.classList.contains("hidden"));
+
+        // StartTimer 失败时保留输入框文字，方便裁判直接重试
+        await redPickBtn.click();
+        env.apiState.startTimerImpl = async () => ({ success: false, error: "Temporary error" });
+        try {
+            env.sentCommands.length = 0;
+            await env.byId.get("timer-60").click();
+            assert.deepEqual(env.sentCommands, [["StartTimer", 428, { duration: 60, reason: "Red Pick" }]]);
+            assert.equal(reasonInput.value, "Red Pick");
+            assert.ok(redPickBtn.classList.contains("timer-preset-active"));
+        } finally {
+            env.apiState.startTimerImpl = null;
+            await clearBtn.click();
+        }
+        assert.equal(reasonInput.value, "");
     });
 });

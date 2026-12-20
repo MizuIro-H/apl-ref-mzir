@@ -96,10 +96,6 @@ export class Room {
         this.last_scores = null
         this.score_generation = 0
         this.editing_playlist_item = 0
-        this.timer_countdown_id = null
-        this.timer_end_at = null
-        this.timer_remaining = null
-        this.timer_last_announced = null
         this.server_countdowns = new Map()
         this.server_countdown_interval = null
 
@@ -205,16 +201,10 @@ export class Room {
             }
         }
 
-        // 无缝续接未结束的本地 Timer 与服务端倒计时（不重复向聊天发送开始提示）
-        if (snapshot.timer_end_at && snapshot.timer_end_at > Date.now()) {
-            const remaining = Math.ceil((snapshot.timer_end_at - Date.now()) / 1000)
-            if (remaining > 0) {
-                room.startTimer(remaining, { announceStart: false, endAt: snapshot.timer_end_at })
-            }
-        }
+        // 无缝续接未结束的服务端倒计时（含 timer、match_start 与 server_shutting_down）
         for (const cd of snapshot.server_countdowns ?? []) {
             if (cd?.endAt && cd.endAt > Date.now()) {
-                room.startServerCountdown((cd.endAt - Date.now()) / 1000, cd.type, cd.id, cd.endAt)
+                room.startServerCountdown((cd.endAt - Date.now()) / 1000, cd.type, cd.id, cd.endAt, cd.reason ?? "")
             }
         }
 
@@ -270,20 +260,15 @@ export class Room {
             score_pending: this.score_pending,
             score_order_uncertain: this.score_order_uncertain,
             history_loaded: this.history_loaded,
-            timer_end_at: this.timer_end_at,
             server_countdowns: Array.from(this.server_countdowns.values()).map(cd => ({ ...cd })),
             events: exportRoomEvents(this.id)
         }
     }
 
     /**
-     * 移交窗口前停止本窗口的定时器句柄，避免源窗口与目标窗口重复播报
+     * 移交窗口前停止本窗口的定时器句柄，避免源窗口继续刷新
      */
     pauseTimersForTransfer() {
-        if (this.timer_countdown_id != null) {
-            clearInterval(this.timer_countdown_id)
-            this.timer_countdown_id = null
-        }
         if (this.server_countdown_interval != null) {
             clearInterval(this.server_countdown_interval)
             this.server_countdown_interval = null
@@ -784,70 +769,26 @@ export class Room {
     }
 
     /**
-     * 启动本地裁判倒计时，基于绝对截止时间计算剩余时长以抵御节流/休眠漂移
+     * 调用 osu!lazer 原生 StartTimer 启动房间服务端倒计时
      */
-    startTimer(seconds, { announceStart = true, endAt = null } = {}) {
-        clearInterval(this.timer_countdown_id);
-        const total = Math.max(1, Math.round(Number(seconds) || 0))
-        const informTimes = [30, 15, 10, 5]
-        this.timer_end_at = endAt ?? (Date.now() + total * 1000)
-        this.timer_remaining = Math.max(1, Math.ceil((this.timer_end_at - Date.now()) / 1000))
-        this.timer_last_announced = this.timer_remaining
-        if (announceStart) {
-            window.api.api.SendMessage(this.chat_channel_id, `Started a countdown for ${total} seconds`)
-        }
-        this.updateTimerUI()
-        this.timer_countdown_id = setInterval(() => {
-            if (!this.timer_end_at) {
-                clearInterval(this.timer_countdown_id)
-                this.timer_countdown_id = null
-                return
-            }
-            const remaining = Math.max(0, Math.ceil((this.timer_end_at - Date.now()) / 1000))
-            if (remaining <= 0) {
-                clearInterval(this.timer_countdown_id)
-                this.timer_countdown_id = null
-                this.timer_end_at = null
-                this.timer_remaining = null
-                this.timer_last_announced = null
-                this.updateTimerUI()
-                window.api.api.SendMessage(this.chat_channel_id, "The countdown has ended.")
-                return
-            }
-            if (remaining !== this.timer_remaining) {
-                this.timer_remaining = remaining
-                this.updateTimerUI()
-                if (
-                    remaining !== this.timer_last_announced &&
-                    (informTimes.includes(remaining) || remaining % 60 === 0)
-                ) {
-                    this.timer_last_announced = remaining
-                    let msg = "The countdown has "
-                    msg += remaining >= 60 ? `${Math.floor(remaining / 60)} minutes ` : ""
-                    msg += remaining % 60 !== 0 ? `${remaining % 60} seconds remaining.` : "remaining."
-                    window.api.api.SendMessage(this.chat_channel_id, msg)
-                }
-            }
-        }, 500)
-        return this.timer_countdown_id;
-    }
-
-    stopTimer(silent = false) {
-        if (this.timer_countdown_id != null || this.timer_remaining != null) {
-            clearInterval(this.timer_countdown_id);
-            if (!silent && this.timer_countdown_id != null) this.addSystemMsg("Timer countdown aborted.");
-            this.timer_countdown_id = null;
-            this.timer_end_at = null;
-            this.timer_remaining = null;
-            this.timer_last_announced = null;
-            this.updateTimerUI();
-        }
+    startTimer(seconds, reason = "") {
+        const duration = Math.max(1, Math.round(Number(seconds) || 0))
+        const trimmedReason = String(reason ?? "").trim()
+        const request = trimmedReason ? { duration, reason: trimmedReason } : { duration }
+        return osu.StartTimer(this.id, request)
     }
 
     /**
-     * 按 ID 并发跟踪多个服务端倒计时（允许 match_start 与 server_shutting_down 共存）
+     * 调用 osu!lazer 原生 StopTimer 中止房间服务端倒计时
      */
-    startServerCountdown(seconds, type = "match_start", countdownId = null, endAt = null) {
+    stopTimer() {
+        return osu.StopTimer(this.id)
+    }
+
+    /**
+     * 按 ID 并发跟踪多个服务端倒计时（支持 timer、match_start 与 server_shutting_down 共存）
+     */
+    startServerCountdown(seconds, type = "match_start", countdownId = null, endAt = null, reason = "") {
         const secs = Math.max(0, Number(seconds) || 0)
         const key = countdownId != null ? `id:${countdownId}` : `type:${type}`
         const targetEndAt = endAt ?? (Date.now() + secs * 1000)
@@ -855,10 +796,16 @@ export class Room {
             this.stopServerCountdown(countdownId, { type })
             return
         }
+        if (type === "timer") {
+            for (const [k, entry] of this.server_countdowns.entries()) {
+                if (entry.type === "timer") this.server_countdowns.delete(k)
+            }
+        }
         this.server_countdowns.set(key, {
             id: countdownId,
             type,
-            endAt: targetEndAt
+            endAt: targetEndAt,
+            reason: typeof reason === "string" ? reason.trim() : ""
         })
         this.updateTimerUI()
         if (this.server_countdown_interval == null) {
@@ -915,10 +862,18 @@ export class Room {
         const now = Date.now()
         const timerBadge = document.getElementById("overview-timer")
         if (timerBadge) {
-            const rem = this.timer_end_at ? Math.max(0, Math.ceil((this.timer_end_at - now) / 1000)) : 0
-            if (rem > 0) {
-                this.timer_remaining = rem
-                timerBadge.textContent = `Timer ${formatCountdown(rem)}`
+            let activeTimer = null
+            for (const entry of this.server_countdowns.values()) {
+                if (entry.type !== "timer") continue
+                const rem = Math.max(0, Math.ceil((entry.endAt - now) / 1000))
+                if (rem > 0) {
+                    activeTimer = { rem, reason: entry.reason }
+                    break
+                }
+            }
+            if (activeTimer) {
+                const label = activeTimer.reason || "Timer"
+                timerBadge.textContent = `${label} ${formatCountdown(activeTimer.rem)}`
                 timerBadge.classList.remove("hidden")
             } else {
                 timerBadge.textContent = ""
@@ -929,6 +884,7 @@ export class Room {
         if (startBadge) {
             const parts = []
             for (const entry of this.server_countdowns.values()) {
+                if (entry.type === "timer") continue
                 const rem = Math.max(0, Math.ceil((entry.endAt - now) / 1000))
                 if (rem <= 0) continue
                 const label = entry.type === "server_shutting_down" ? "Shutdown" : "Start"
@@ -1246,7 +1202,6 @@ export class Room {
     }
 
     close() {
-        this.stopTimer(true)
         this.stopServerCountdown()
         this.hideUI()
     }
@@ -1313,7 +1268,6 @@ export class EventQueue {
                     if (data.kicked_user_id == window.me?.id) {
                         this.arr.length = 0
                         const wasActive = this.room.active
-                        this.room.stopTimer(true)
                         this.room.stopServerCountdown()
                         this.onSelfKicked?.(this.room.id, wasActive)
                         if (wasActive) this.room.hideUI()
@@ -1418,11 +1372,8 @@ export class EventQueue {
                 } break;
                 case "CountdownStarted": {
                     const cType = data?.type ?? "match_start"
-                    if (cType === "match_start") {
-                        this.room.stopTimer()
-                    }
                     if (data?.seconds > 0) {
-                        this.room.startServerCountdown(data.seconds, cType, data.countdown_id ?? null)
+                        this.room.startServerCountdown(data.seconds, cType, data.countdown_id ?? null, null, data.reason ?? "")
                     }
                     if (cType === "match_start" && this.room.status !== "Playing") {
                         this.room.status = "Countdown"

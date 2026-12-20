@@ -25,9 +25,22 @@
       </div>
 
       <div class="sidebar-section flex-none">
-        <div class="grid grid-rows-2 gap-1 mb-3">
+        <div class="flex flex-col gap-2.5 mb-3">
             <div>
-                <label class="text-md text-gray-900 dark:text-gray-200">Timer</label>
+                <label for="timer-reason-input" class="text-md text-gray-900 dark:text-gray-200 block mb-1">Timer</label>
+                <div class="flex items-center gap-1 mb-1.5">
+                    <input id="timer-reason-input" type="text" placeholder="Reason (optional)" class="flex-1 min-w-0 text-xs px-2 py-1 rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-800 dark:text-gray-100" />
+                    <button id="timer-reason-clear" type="button" title="Clear reason" class="hidden px-1.5 py-1 text-xs rounded bg-gray-300 hover:bg-gray-400 dark:bg-gray-700 dark:hover:bg-gray-600 text-gray-700 dark:text-gray-200 cursor-pointer leading-none">×</button>
+                </div>
+                <div id="timer-reason-presets" class="grid grid-cols-2 gap-1 mb-1.5">
+                    <button type="button" data-timer-reason="Red Ban" class="timer-preset-btn timer-preset-red">Red Ban</button>
+                    <button type="button" data-timer-reason="Blue Ban" class="timer-preset-btn timer-preset-blue">Blue Ban</button>
+                    <button type="button" data-timer-reason="Red Pick" class="timer-preset-btn timer-preset-red">Red Pick</button>
+                    <button type="button" data-timer-reason="Blue Pick" class="timer-preset-btn timer-preset-blue">Blue Pick</button>
+                    <button type="button" data-timer-reason="Red Timeout" class="timer-preset-btn timer-preset-red">Red Timeout</button>
+                    <button type="button" data-timer-reason="Blue Timeout" class="timer-preset-btn timer-preset-blue">Blue Timeout</button>
+                    <button type="button" data-timer-reason="Ready Phase" class="timer-preset-btn col-span-2">Ready Phase</button>
+                </div>
                 <div class="grid grid-cols-5">
                     <button id="timer-120" class="rounded-l border-r-2 border-sky-500 dark:border-blue-600 bg-sky-400 hover:bg-sky-500 dark:bg-blue-800 dark:hover:bg-blue-900 text-white py-1.5 text-sm">120s</button>
                     <button id="timer-90" class="border-r-2 border-sky-500 dark:border-blue-600 bg-sky-400 hover:bg-sky-500 dark:bg-blue-800 dark:hover:bg-blue-900 text-white py-1.5 text-sm">90s</button>
@@ -36,7 +49,7 @@
                 </div>
             </div>
             <div>
-                <label class="text-md text-gray-900 dark:text-gray-200">Start</label>
+                <label class="text-md text-gray-900 dark:text-gray-200 block mb-1">Start</label>
                 <div class="grid grid-cols-5">
                     <button id="start-10" class="rounded-l border-r-2 border-sky-500 dark:border-blue-600 bg-sky-400 hover:bg-sky-500 dark:bg-blue-800 dark:hover:bg-blue-900 text-white py-1.5 text-sm">10s</button>
                     <button id="start-5" class="border-r-2 border-sky-500 dark:border-blue-600 bg-sky-400 hover:bg-sky-500 dark:bg-blue-800 dark:hover:bg-blue-900 text-white py-1.5 text-sm">5s</button>
@@ -124,10 +137,10 @@
       <div id="tabs" class="flex flex-1 min-w-0 self-stretch overflow-x-auto scrollbar-hover"></div>
       <div id="navbar-room-controls" class="shrink-0">
         <button id="dock-room-btn" type="button" class="hidden text-white bg-indigo-600 hover:bg-indigo-700 rounded px-3 py-1 text-sm cursor-pointer border-0 h-8 whitespace-nowrap flex items-center" title="Merge back to main window">↙ Dock</button>
-        <button id="refresh-room-btn" title="Reconnect and sync all rooms. Shift + click to reload profiles for this room." class="text-white bg-black/15 hover:bg-black/25 rounded px-3 py-1 text-sm cursor-pointer border-0 h-8 whitespace-nowrap flex items-center">↻ Refresh</button>
         <button id="settings-trigger" class="text-white bg-black/15 hover:bg-black/25 rounded px-3 py-1 text-sm cursor-pointer border-0 h-8 whitespace-nowrap flex items-center">⚙ Settings</button>
         <button id="close-room-btn" class="text-white bg-red-700 hover:bg-red-800 rounded px-3 py-1 text-sm cursor-pointer border-0 h-8 whitespace-nowrap flex items-center">Close Room</button>
       </div>
+      <button id="refresh-room-btn" type="button" title="Reconnect and sync all rooms. Shift + click to reload all profiles." class="text-white bg-black/15 hover:bg-black/25 rounded px-3 py-1 text-sm cursor-pointer border-0 h-8 whitespace-nowrap shrink-0 flex items-center">↻ Refresh</button>
           <div id="home-button" class="flex items-center justify-center shrink-0 h-full w-15 cursor-pointer select-none bg-black/15 hover:bg-black/25 text-sm tab-item tab-label break-normal text-center">Home</div>
           <div id="refresh-room-list" class="hidden flex items-center shrink-0 h-full w-20 cursor-pointer select-none bg-black/15 hover:bg-black/25 text-sm tab-item tab-label break-normal text-center">Refresh Room List</div>
       <button id="sound-toggle" type="button" title="Toggle notification sound" class="text-white bg-black/15 hover:bg-black/25 rounded px-2.5 py-1 text-sm cursor-pointer border-0 h-8 whitespace-nowrap shrink-0 flex items-center">🔔</button>
@@ -347,10 +360,7 @@
 
       <!-- Room Setup -->
       <div class="flex-none bg-white dark:bg-gray-800 rounded-lg shadow p-5 mb-4" id="room-setup">
-        <div class="flex items-center justify-between mb-3">
-          <h2 class="text-lg font-medium">Room Setup</h2>
-          <button id="refresh-home-btn" type="button" class="chat-toolbar-btn" title="Reconnect and sync all rooms. Shift + click to reload all profiles.">↻ Refresh</button>
-        </div>
+        <h2 class="text-lg font-medium mb-3">Room Setup</h2>
 
         <p class="text-gray-600 dark:text-gray-400 text-sm mb-2">Make Room</p>
         <div class="flex flex-wrap gap-3 mb-3">
