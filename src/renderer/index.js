@@ -552,11 +552,11 @@ async function cmdRunner(room_id, cmd, ...args) {
             return osu.ChangeRoomSettings(room_id, { type: args[0] == 0 ? "head_to_head" : "team_versus", max_participants: size })
         },
         "start": () => {
-            if (args.length > 1 || (args[0] !== undefined && !/^\d+$/.test(args[0]))) {
+            const secs = args[0] !== undefined ? Number(args[0]) : 0
+            if (args.length > 1 || (args[0] !== undefined && !/^\d+$/.test(args[0])) || !Number.isSafeInteger(secs)) {
                 targetRoom.addSystemMsg('Usage: !mp start [seconds]')
                 return
             }
-            const secs = args[0] !== undefined ? Number(args[0]) : 0
             return osu.StartMatch(room_id, { countdown: secs })
         },
         "abort": () => { return osu.AbortMatch(room_id) },
@@ -1269,7 +1269,7 @@ async function addScore(room_id, playlist_id, { allowRetry = true } = {}) {
     targetRoom.last_completed_playlist_id = playlist_id
     const gen = ++targetRoom.score_generation
     const context = targetRoom.score_contexts[playlist_id] ??= targetRoom.captureScoreContext()
-    const { teams: teamSnapshot, headToHead: head_to_head, expected: expectedPlayers } = context
+    const { teams: teamSnapshot, headToHead: head_to_head, expected: expectedPlayers = 0, participants = [] } = context
     targetRoom.last_scores = null
     targetRoom.score_pending = true
     targetRoom.score_status = 'Loading scores…'
@@ -1350,9 +1350,17 @@ async function addScore(room_id, playlist_id, { allowRetry = true } = {}) {
             }
         }
 
-        const missingScores = sortedScores.length === 0 || sortedScores.length < expectedPlayers
+        const returnedIds = new Set(sortedScores.map(s => Number(s.user_id)))
+        const missingParticipantIds = participants.filter(uid => !returnedIds.has(Number(uid)))
+        const targetExpected = Math.max(expectedPlayers, participants.length)
+        const missingScores = sortedScores.length === 0 || sortedScores.length < targetExpected || missingParticipantIds.length > 0
         const warnings = []
-        if (missingScores) warnings.push(expectedPlayers ? 'Scores incomplete (' + sortedScores.length + '/' + expectedPlayers + ')' : 'No scores received')
+        if (missingScores) {
+            const presentCount = participants.length > 0
+                ? participants.length - missingParticipantIds.length
+                : sortedScores.length
+            warnings.push(targetExpected ? `Scores incomplete (${presentCount}/${targetExpected})` : 'No scores received')
+        }
         if (targetRoom.score_order_uncertain) warnings.push('Check play order (playlist #' + playlist_id + ')')
         if (!head_to_head && !context.hasStartingTeams) warnings.push('Starting teams unverified')
         if (unknown.length) warnings.push('Unknown team')
@@ -2040,11 +2048,11 @@ function commandHandler(message) {
     const commands = {
         "/roll": (args) => {
             if (!room) return
-            if (args[0] !== undefined && (!/^\d+$/.test(args[0]) || Number(args[0]) <= 0)) {
+            const max = args[0] !== undefined ? Number(args[0]) : 100
+            if (args.length > 1 || (args[0] !== undefined && !/^\d+$/.test(args[0])) || !Number.isSafeInteger(max) || max <= 0) {
                 room.addSystemMsg('Usage: !roll [max]')
                 return
             }
-            const max = args[0] !== undefined ? Number(args[0]) : 100
             osu.Roll(room.id, { max })
         },
         "/savelog": () => {

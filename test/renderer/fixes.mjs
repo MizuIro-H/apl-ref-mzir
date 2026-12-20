@@ -2241,10 +2241,8 @@ describe("apl-ref regression fixes", async () => {
         }
     });
 
-    it("updates DOM slot username on async profile arrival, recovers detached PP calculation, keeps 2s score retry unblocked by slow PP, uses score.beatmap_id fallback, and supports fullwidth ！mp/！roll with strict integer validation", async () => {
+    it("updates DOM slot username immediately when async profile lookup resolves", async () => {
         await openTestRoom(421);
-
-        // 1. 玩家进房后异步资料返回，无需其他事件协助即可立即更新左侧 DOM 用户名
         const profileDeferred = Promise.withResolvers();
         const origGetUser = window.api.api.GetUser;
         window.api.api.GetUser = (id) => id === 55 ? profileDeferred.promise : origGetUser(id);
@@ -2260,8 +2258,10 @@ describe("apl-ref regression fixes", async () => {
         } finally {
             window.api.api.GetUser = origGetUser;
         }
+    });
 
-        // 2. 算本地 PP 期间拆窗再合回，新窗口自动恢复补完 PP，不卡在 Calculating local PP…
+    it("recovers pending local PP calculation after detaching and reattaching a room", async () => {
+        await openTestRoom(422);
         let stalledFirstPP;
         let ppCalls = 0;
         env.apiState.calculateScoresPPImpl = async (scores) => {
@@ -2274,7 +2274,7 @@ describe("apl-ref regression fixes", async () => {
             };
         };
         try {
-            env.apiState.scoresResponses["421:921"] = {
+            env.apiState.scoresResponses["422:922"] = {
                 success: true,
                 data: {
                     scores: [
@@ -2283,16 +2283,16 @@ describe("apl-ref regression fixes", async () => {
                     ]
                 }
             };
-            env.emitEvent("MatchStarted", { room_id: 421, playlist_item_id: 921 });
+            env.emitEvent("MatchStarted", { room_id: 422, playlist_item_id: 922 });
             await env.flush();
-            env.emitEvent("MatchCompleted", { room_id: 421, playlist_item_id: 921 });
+            env.emitEvent("MatchCompleted", { room_id: 422, playlist_item_id: 922 });
             await env.flush();
             assert.match(env.byId.get("score-status").textContent, /Calculating local PP/);
 
-            await window.detachRoomById(421);
-            const snap421 = env.windowCalls.find(c => c[0] === "DetachRoom" && c[1] === 421)[2];
-            assert.equal(snap421.score_pending, true);
-            await env.emitRoomReattached({ roomId: 421, snapshot: snap421 });
+            await window.detachRoomById(422);
+            const snap422 = env.windowCalls.find(c => c[0] === "DetachRoom" && c[1] === 422)[2];
+            assert.equal(snap422.score_pending, true);
+            await env.emitRoomReattached({ roomId: 422, snapshot: snap422 });
             stalledFirstPP({ success: true, data: [] });
             await env.flush();
 
@@ -2301,9 +2301,10 @@ describe("apl-ref regression fixes", async () => {
         } finally {
             delete env.apiState.calculateScoresPPImpl;
         }
+    });
 
-        // 3. 缺成绩 2s 重试不被挂起的 PP 计算阻塞，且无 playlist 项时仍可凭 score.beatmap_id 触发本地 PP
-        const rCurrent = window.room();
+    it("keeps 2s missing-score retry unblocked by slow PP calculation and falls back to score.beatmap_id", async () => {
+        const rCurrent = await openTestRoom(423);
         rCurrent.players[10].status = "playing";
         rCurrent.players[20].status = "playing";
         let hangFirstPP;
@@ -2324,7 +2325,7 @@ describe("apl-ref regression fixes", async () => {
             let scoreFetchCount = 0;
             const origGetScores = window.api.api.GetScores;
             window.api.api.GetScores = async (rid, pid) => {
-                if (rid !== 421 || pid !== 99999) return origGetScores(rid, pid);
+                if (rid !== 423 || pid !== 99999) return origGetScores(rid, pid);
                 scoreFetchCount++;
                 if (scoreFetchCount === 1) {
                     return {
@@ -2343,14 +2344,13 @@ describe("apl-ref regression fixes", async () => {
                 };
             };
             try {
-                env.emitEvent("MatchStarted", { room_id: 421, playlist_item_id: 99999 });
+                env.emitEvent("MatchStarted", { room_id: 423, playlist_item_id: 99999 });
                 await env.flush();
-                env.emitEvent("MatchCompleted", { room_id: 421, playlist_item_id: 99999 });
+                env.emitEvent("MatchCompleted", { room_id: 423, playlist_item_id: 99999 });
                 await env.flush();
                 assert.equal(scoreFetchCount, 1);
                 assert.equal(ppCalcTriggeredForOrphan, true);
 
-                // 等待 ~2.15s：尽管第一次 PP 计算始终挂起未返回，第二次 GetScores 重试必须准时触发并补齐双队成绩与 PP
                 await wait(2150);
                 assert.equal(scoreFetchCount, 2);
                 assert.equal(rCurrent.last_scores.red_total, 800000);
@@ -2364,14 +2364,25 @@ describe("apl-ref regression fixes", async () => {
         } finally {
             delete env.apiState.calculateScoresPPImpl;
         }
+    });
 
-        // 4. 严格整数校验（拦截 !mp start 0.5 / 10abc / !roll 0）与全角感叹号 ！mp / ！roll 支持（不误发公屏）
+    it("supports fullwidth ！mp / ！roll prefixes without leaking to public chat and enforces safe integer bounds", async () => {
+        await openTestRoom(424);
         env.sentCommands.length = 0;
         env.sentMessages.length = 0;
         const input = env.byId.get("chat-input");
         const send = env.byId.get("chat-send-btn");
 
-        for (const bad of ["!mp start 0.5", "!mp start 10s", "!mp start -3", "!roll 0", "！roll 1.5"]) {
+        for (const bad of [
+            "!mp start 0.5",
+            "!mp start 10s",
+            "!mp start -3",
+            "!mp start 999999999999999999999",
+            "!roll 0",
+            "！roll 1.5",
+            "！roll 60 90",
+            "!roll 999999999999999999999"
+        ]) {
             input.value = bad;
             await send.click();
         }
@@ -2388,8 +2399,89 @@ describe("apl-ref regression fixes", async () => {
         await env.flush();
 
         assert.equal(env.sentMessages.length, 0);
-        assert.deepEqual(env.sentCommands.find(c => c[0] === "AbortMatch"), ["AbortMatch", 421]);
-        assert.deepEqual(env.sentCommands.find(c => c[0] === "StartMatch"), ["StartMatch", 421, { countdown: 5 }]);
-        assert.deepEqual(env.sentCommands.find(c => c[0] === "Roll"), ["Roll", 421, { max: 60 }]);
+        assert.deepEqual(env.sentCommands.find(c => c[0] === "AbortMatch"), ["AbortMatch", 424]);
+        assert.deepEqual(env.sentCommands.find(c => c[0] === "StartMatch"), ["StartMatch", 424, { countdown: 5 }]);
+        assert.deepEqual(env.sentCommands.find(c => c[0] === "Roll"), ["Roll", 424, { max: 60 }]);
+    });
+
+    it("tracks mid-match playing participants so an early disconnect before MatchCompleted still flags missing scores and retries", async () => {
+        env.apiState.joinResponses[425] = {
+            success: true,
+            data: makeRoomResponse(425, {
+                state: { type: "team_versus", locked: true, slots: [10, 11, 20, 21] },
+                players: [
+                    { user_id: 10, team: "red", mods: [], status: "ready", style: null },
+                    { user_id: 11, team: "red", mods: [], status: "ready", style: null },
+                    { user_id: 20, team: "blue", mods: [], status: "ready", style: null },
+                    { user_id: 21, team: "blue", mods: [], status: "ready", style: null }
+                ],
+                playlist: [{ id: 925, order: 0, beatmap_id: 12345, ruleset_id: 0, was_played: false, freestyle: false, required_mods: [], allowed_mods: [] }]
+            })
+        };
+        window.switchRoom(425);
+        await env.flush();
+        const r = window.rooms()[425];
+
+        // 真实 lazer 顺序：MatchStarted 先到达（此时所有人仍是 ready），数秒后才依次收到 playing，随后蓝队 21 在完赛前掉线离房
+        env.emitEvent("MatchStarted", {
+            room_id: 425,
+            playlist_item_id: 925,
+            type: "team_versus",
+            teams: { 10: "red", 11: "red", 20: "blue", 21: "blue" }
+        });
+        for (const uid of [10, 11, 20, 21]) {
+            env.emitEvent("UserStatusChanged", { room_id: 425, user_id: uid, status: "playing" });
+        }
+        env.emitEvent("UserLeft", { room_id: 425, user_id: 21 });
+        await env.flush();
+
+        let fetchAttempts = 0;
+        const origGetScores = window.api.api.GetScores;
+        window.api.api.GetScores = async (rid, pid) => {
+            if (rid !== 425 || pid !== 925) return origGetScores(rid, pid);
+            fetchAttempts++;
+            const threePlayers = [
+                { user_id: 10, total_score: 700000, pp: 210, user: { username: "RedA" } },
+                { user_id: 11, total_score: 600000, pp: 200, user: { username: "RedB" } },
+                { user_id: 20, total_score: 800000, pp: 220, user: { username: "BlueC" } }
+            ];
+            if (fetchAttempts === 1) {
+                return { success: true, data: { scores: threePlayers } };
+            }
+            return {
+                success: true,
+                data: {
+                    scores: [
+                        ...threePlayers,
+                        { user_id: 21, total_score: 700000, pp: 215, user: { username: "BlueD" } }
+                    ]
+                }
+            };
+        };
+
+        try {
+            const clipBefore = env.clipboardWrites.length;
+            env.emitEvent("MatchCompleted", { room_id: 425, playlist_item_id: 925 });
+            await env.flush();
+
+            // 第一次仅返回 3 人时，必须识别为 3/4 未齐、禁止复制残缺双队总分与总 PP，并安排 2 秒重试
+            assert.equal(fetchAttempts, 1);
+            assert.match(env.byId.get("score-status").textContent, /Scores incomplete \(3\/4\)/);
+            await env.byId.get("copy-team-scores").click();
+            await env.byId.get("copy-team-pp").click();
+            assert.equal(env.clipboardWrites.length, clipBefore);
+
+            // 2 秒自动重试拉回第 4 人迟到成绩后，状态恢复完整，双队总分与总 PP 准确开放复制
+            await wait(2150);
+            assert.equal(fetchAttempts, 2);
+            assert.equal(env.byId.get("score-status").textContent, "");
+            assert.equal(r.last_scores.red_total, 1300000);
+            assert.equal(r.last_scores.blue_total, 1500000);
+            await env.byId.get("copy-team-scores").click();
+            await env.byId.get("copy-team-pp").click();
+            assert.deepEqual(env.clipboardWrites.slice(clipBefore), ["1300000\t1500000", "410.000\t435.000"]);
+        } finally {
+            window.api.api.GetScores = origGetScores;
+        }
     });
 });

@@ -322,22 +322,51 @@ export class Room {
         })
     }
 
-    captureScoreContext() {
+    captureScoreContext(startedData = null) {
         const players = Object.values(this.players)
         const teams = { ...this.known_teams }
         for (const player of players) teams[player.id] = player.team
+        if (startedData?.teams && typeof startedData.teams === 'object') {
+            for (const [uid, team] of Object.entries(startedData.teams)) {
+                teams[uid] = team
+            }
+        }
+        const participants = players
+            .filter(p => ["playing", "finished_play"].includes(p.status))
+            .map(p => Number(p.id))
+        const matchType = startedData?.type ?? this.type
         return {
             teams,
-            headToHead: this.type === "head_to_head",
-            expected: players.filter(p => ["playing", "finished_play"].includes(p.status)).length
+            headToHead: matchType === "head_to_head",
+            participants,
+            expected: participants.length
         }
+    }
+
+    recordMatchParticipant(userId, status) {
+        if (!["playing", "finished_play"].includes(status)) return
+        const context = this.current_match?.context
+        if (!context) return
+        const id = Number(userId)
+        if (!Number.isInteger(id)) return
+        context.participants ??= []
+        if (!context.participants.includes(id)) {
+            context.participants.push(id)
+        }
+        if (this.players[id]?.team) {
+            context.teams[id] ??= this.players[id].team
+        }
+        context.expected = Math.max(context.expected ?? 0, context.participants.length)
     }
 
     finishScoreContext(id) {
         const match = this.current_match
         if (match && (match.id == null || match.id === id)) {
+            for (const player of Object.values(this.players)) {
+                this.recordMatchParticipant(player.id, player.status)
+            }
             const context = match.context
-            context.expected = Math.max(context.expected, this.captureScoreContext().expected)
+            context.expected = Math.max(context.expected ?? 0, context.participants?.length ?? 0)
             context.hasStartingTeams = true
             this.score_contexts[id] = context
             this.current_match = null
@@ -431,6 +460,7 @@ export class Room {
                 )
             }
             this.trackUser(p.user_id, true)
+            this.recordMatchParticipant(p.user_id, p.status)
         }
 
         this.fetchChannelMessages(false)
@@ -1364,6 +1394,7 @@ export class EventQueue {
                 case "UserStatusChanged": {
                     if (this.room.players[data.user_id] == undefined) break;
                     this.room.players[data.user_id].status = data.status
+                    this.room.recordMatchParticipant(data.user_id, data.status)
                     const list = Object.values(this.room.players)
                     const hasPlayer = list.some(p => p.status !== "referee" && p.status !== "spectating")
                     if (hasPlayer && list.every(p => p.status == "ready" || p.status == "referee" || p.status == "spectating")) {
@@ -1407,9 +1438,14 @@ export class EventQueue {
                 case "MatchStarted": {
                     this.room.stopServerCountdown(null, { type: "match_start" })
                     this.room.status = "Playing"
+                    if (data?.teams && typeof data.teams === "object") {
+                        for (const [uid, team] of Object.entries(data.teams)) {
+                            this.room.known_teams[uid] = team
+                        }
+                    }
                     this.room.current_match = {
                         id: data.playlist_item_id ?? Object.values(this.room.playlistItems).find(item => item.order === 0)?.id ?? null,
-                        context: this.room.captureScoreContext()
+                        context: this.room.captureScoreContext(data)
                     }
                     for (const player of Object.values(this.room.players)) {
                         this.room.known_teams[player.id] = player.team
