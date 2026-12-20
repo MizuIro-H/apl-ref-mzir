@@ -383,8 +383,8 @@ function setupEnvironment() {
     const storage = new Map();
 
     const apiState = {
-        connected: true,
-        roomsList: [],
+        connected: false,
+        roomsList: [901],
         joinResponses: {},
         scoresResponses: {},
         channelMessages: {},
@@ -697,6 +697,21 @@ describe("apl-ref regression fixes", async () => {
     const env = setupEnvironment();
     await import("../../src/renderer/index.js");
     await env.flush();
+
+    it("loads initial room list once delayed startup connection succeeds", async () => {
+        assert.equal(env.byId.get("status-text").textContent, "Disconnected");
+        assert.equal(env.byId.get("tabs").children.length, 0);
+
+        env.apiState.connected = true;
+        env.emitConnectionUpdate({ connected: true, reconnected: false });
+        await env.flush();
+
+        assert.equal(env.byId.get("status-text").textContent, "Connected");
+        assert.equal(env.byId.get("tabs").querySelector('[data-room_id="901"]')?.querySelector(".tab-label")?.textContent, "901");
+
+        env.apiState.roomsList = [];
+        env.byId.get("tabs").innerHTML = "";
+    });
 
     it("auto-scrolls for tall messages when at bottom, preserves position when scrolled up, and does not rebuild chat on updateUI", async () => {
         env.apiState.roomsList = [101, 102];
@@ -2224,5 +2239,157 @@ describe("apl-ref regression fixes", async () => {
         } finally {
             delete env.apiState.getBeatmapImpl;
         }
+    });
+
+    it("updates DOM slot username on async profile arrival, recovers detached PP calculation, keeps 2s score retry unblocked by slow PP, uses score.beatmap_id fallback, and supports fullwidth ！mp/！roll with strict integer validation", async () => {
+        await openTestRoom(421);
+
+        // 1. 玩家进房后异步资料返回，无需其他事件协助即可立即更新左侧 DOM 用户名
+        const profileDeferred = Promise.withResolvers();
+        const origGetUser = window.api.api.GetUser;
+        window.api.api.GetUser = (id) => id === 55 ? profileDeferred.promise : origGetUser(id);
+        try {
+            env.emitEvent("UserJoined", { room_id: 421, user_id: 55 });
+            env.emitEvent("MatchStateChanged", { room_id: 421, state: { type: "team_versus", locked: false, slots: [10, 20, 55] } });
+            await env.flush();
+            assert.equal(env.byId.get("player-list").querySelector('[data-user_id="55"]').querySelector(".player-name").textContent, "User #55");
+
+            profileDeferred.resolve({ success: true, data: { id: 55, username: "FreshArrival", avatar_url: "p55.png" } });
+            await env.flush();
+            assert.equal(env.byId.get("player-list").querySelector('[data-user_id="55"]').querySelector(".player-name").textContent, "FreshArrival");
+        } finally {
+            window.api.api.GetUser = origGetUser;
+        }
+
+        // 2. 算本地 PP 期间拆窗再合回，新窗口自动恢复补完 PP，不卡在 Calculating local PP…
+        let stalledFirstPP;
+        let ppCalls = 0;
+        env.apiState.calculateScoresPPImpl = async (scores) => {
+            if (++ppCalls === 1) {
+                return await new Promise(resolve => { stalledFirstPP = resolve; });
+            }
+            return {
+                success: true,
+                data: scores.map(s => s.pp == null ? { ...s, pp: 288.5, pp_calculated: true } : s)
+            };
+        };
+        try {
+            env.apiState.scoresResponses["421:921"] = {
+                success: true,
+                data: {
+                    scores: [
+                        { user_id: 10, total_score: 780000, pp: null, user: { username: "PlayerRed" } },
+                        { user_id: 20, total_score: 690000, pp: 205, user: { username: "PlayerBlue" } }
+                    ]
+                }
+            };
+            env.emitEvent("MatchStarted", { room_id: 421, playlist_item_id: 921 });
+            await env.flush();
+            env.emitEvent("MatchCompleted", { room_id: 421, playlist_item_id: 921 });
+            await env.flush();
+            assert.match(env.byId.get("score-status").textContent, /Calculating local PP/);
+
+            await window.detachRoomById(421);
+            const snap421 = env.windowCalls.find(c => c[0] === "DetachRoom" && c[1] === 421)[2];
+            assert.equal(snap421.score_pending, true);
+            await env.emitRoomReattached({ roomId: 421, snapshot: snap421 });
+            stalledFirstPP({ success: true, data: [] });
+            await env.flush();
+
+            assert.equal(window.room().last_scores.red_pp_total, 288.5);
+            assert.equal(env.byId.get("score-status").textContent, "");
+        } finally {
+            delete env.apiState.calculateScoresPPImpl;
+        }
+
+        // 3. 缺成绩 2s 重试不被挂起的 PP 计算阻塞，且无 playlist 项时仍可凭 score.beatmap_id 触发本地 PP
+        const rCurrent = window.room();
+        rCurrent.players[10].status = "playing";
+        rCurrent.players[20].status = "playing";
+        let hangFirstPP;
+        let ppCalcTriggeredForOrphan = false;
+        env.apiState.calculateScoresPPImpl = (scores, fallbackBmId) => {
+            if (scores.some(s => s.beatmap_id === 777123) && fallbackBmId == null) {
+                ppCalcTriggeredForOrphan = true;
+            }
+            if (!hangFirstPP) {
+                return new Promise(resolve => { hangFirstPP = resolve; });
+            }
+            return Promise.resolve({
+                success: true,
+                data: scores.map(s => s.pp == null ? { ...s, pp: 310, pp_calculated: true } : s)
+            });
+        };
+        try {
+            let scoreFetchCount = 0;
+            const origGetScores = window.api.api.GetScores;
+            window.api.api.GetScores = async (rid, pid) => {
+                if (rid !== 421 || pid !== 99999) return origGetScores(rid, pid);
+                scoreFetchCount++;
+                if (scoreFetchCount === 1) {
+                    return {
+                        success: true,
+                        data: { scores: [{ user_id: 10, beatmap_id: 777123, total_score: 800000, pp: null, user: { username: "PlayerRed" } }] }
+                    };
+                }
+                return {
+                    success: true,
+                    data: {
+                        scores: [
+                            { user_id: 10, beatmap_id: 777123, total_score: 800000, pp: null, user: { username: "PlayerRed" } },
+                            { user_id: 20, beatmap_id: 777123, total_score: 750000, pp: 240, user: { username: "PlayerBlue" } }
+                        ]
+                    }
+                };
+            };
+            try {
+                env.emitEvent("MatchStarted", { room_id: 421, playlist_item_id: 99999 });
+                await env.flush();
+                env.emitEvent("MatchCompleted", { room_id: 421, playlist_item_id: 99999 });
+                await env.flush();
+                assert.equal(scoreFetchCount, 1);
+                assert.equal(ppCalcTriggeredForOrphan, true);
+
+                // 等待 ~2.15s：尽管第一次 PP 计算始终挂起未返回，第二次 GetScores 重试必须准时触发并补齐双队成绩与 PP
+                await wait(2150);
+                assert.equal(scoreFetchCount, 2);
+                assert.equal(rCurrent.last_scores.red_total, 800000);
+                assert.equal(rCurrent.last_scores.blue_total, 750000);
+                assert.equal(rCurrent.last_scores.red_pp_total, 310);
+                assert.equal(env.byId.get("score-status").textContent, "");
+            } finally {
+                window.api.api.GetScores = origGetScores;
+                hangFirstPP?.({ success: false });
+            }
+        } finally {
+            delete env.apiState.calculateScoresPPImpl;
+        }
+
+        // 4. 严格整数校验（拦截 !mp start 0.5 / 10abc / !roll 0）与全角感叹号 ！mp / ！roll 支持（不误发公屏）
+        env.sentCommands.length = 0;
+        env.sentMessages.length = 0;
+        const input = env.byId.get("chat-input");
+        const send = env.byId.get("chat-send-btn");
+
+        for (const bad of ["!mp start 0.5", "!mp start 10s", "!mp start -3", "!roll 0", "！roll 1.5"]) {
+            input.value = bad;
+            await send.click();
+        }
+        await env.flush();
+        assert.equal(env.sentCommands.some(c => c[0] === "StartMatch" || c[0] === "Roll"), false);
+        assert.equal(env.sentMessages.length, 0);
+
+        input.value = "！mp abort";
+        await send.click();
+        input.value = "！MP\u3000START\u30005";
+        await send.click();
+        input.value = "！roll 60";
+        await send.click();
+        await env.flush();
+
+        assert.equal(env.sentMessages.length, 0);
+        assert.deepEqual(env.sentCommands.find(c => c[0] === "AbortMatch"), ["AbortMatch", 421]);
+        assert.deepEqual(env.sentCommands.find(c => c[0] === "StartMatch"), ["StartMatch", 421, { countdown: 5 }]);
+        assert.deepEqual(env.sentCommands.find(c => c[0] === "Roll"), ["Roll", 421, { max: 60 }]);
     });
 });

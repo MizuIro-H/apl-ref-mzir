@@ -515,9 +515,10 @@ export class Room {
             if (generation !== user.profileGeneration) return
             const profile = result?.data
             if (result?.success && profile?.id === id && typeof profile.username === 'string' && profile.username.trim()) {
-                user.user = profile
-                user.needsProfileFetch = false
-                this.applyUserProfile(profile)
+                if (!this.applyUserProfile(profile)) {
+                    user.user = profile
+                    user.needsProfileFetch = false
+                }
                 return
             }
             if (!present()) return

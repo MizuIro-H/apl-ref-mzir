@@ -98,7 +98,7 @@ let desiredRoomId = null
 const pendingJoins = new Map()
 const pendingDetaches = new Set()
 let connected = false
-let hasInitializedStatus = false
+let hasLoadedInitialRooms = false
 let dockingInProgress = false
 
 /**
@@ -552,11 +552,11 @@ async function cmdRunner(room_id, cmd, ...args) {
             return osu.ChangeRoomSettings(room_id, { type: args[0] == 0 ? "head_to_head" : "team_versus", max_participants: size })
         },
         "start": () => {
-            const secs = args[0] !== undefined ? parseInt(args[0], 10) : 0
-            if (Number.isNaN(secs) || secs < 0) {
+            if (args.length > 1 || (args[0] !== undefined && !/^\d+$/.test(args[0]))) {
                 targetRoom.addSystemMsg('Usage: !mp start [seconds]')
                 return
             }
+            const secs = args[0] !== undefined ? Number(args[0]) : 0
             return osu.StartMatch(room_id, { countdown: secs })
         },
         "abort": () => { return osu.AbortMatch(room_id) },
@@ -1277,8 +1277,10 @@ async function addScore(room_id, playlist_id, { allowRetry = true } = {}) {
 
     const isCurrent = () => rooms[room_id] === targetRoom && targetRoom.score_generation === gen &&
         targetRoom.last_completed_playlist_id === playlist_id
+    let retryScheduled = false
     const retry = () => {
         if (!allowRetry) return
+        retryScheduled = true
         targetRoom.score_pending = true
         setTimeout(() => {
             if (isCurrent()) addScore(room_id, playlist_id, { allowRetry: false })
@@ -1295,11 +1297,11 @@ async function addScore(room_id, playlist_id, { allowRetry = true } = {}) {
         res = { success: false, error: error.message }
     }
     if (!isCurrent()) return
-    targetRoom.score_pending = false
     const scores = res?.data
     log.info(`Got scores from room ${room_id} and playlist ${playlist_id}`)
     console.log(scores)
     if (!res?.success || !scores || scores.error != null || !Array.isArray(scores.scores)) {
+        targetRoom.score_pending = false
         logEvent('GetScores', scores ?? res?.error ?? 'Failed to fetch scores', room_id)
         targetRoom.score_status = allowRetry ? 'Score request failed. Retrying…' : 'Score request failed. Refresh to retry.'
         if (targetRoom.active) renderRoomScores(targetRoom)
@@ -1382,11 +1384,12 @@ async function addScore(room_id, playlist_id, { allowRetry = true } = {}) {
     }
 
     const needsLocalPP = Boolean(
-        fallbackBeatmapId &&
         typeof window.api.api.CalculateScoresPP === 'function' &&
-        scores.scores.some(s => !Number.isFinite(s?.pp))
+        scores.scores.some(s => !Number.isFinite(s?.pp) && (s?.beatmap_id || fallbackBeatmapId))
     )
     const missingScores = applyScoreList(scores.scores, { ppPending: needsLocalPP })
+    targetRoom.score_pending = needsLocalPP
+    if (missingScores) retry()
 
     if (needsLocalPP) {
         let ppRes
@@ -1396,11 +1399,10 @@ async function addScore(room_id, playlist_id, { allowRetry = true } = {}) {
             ppRes = { success: false }
         }
         if (!isCurrent()) return
+        targetRoom.score_pending = retryScheduled
         const enriched = ppRes?.success && Array.isArray(ppRes.data) ? ppRes.data : scores.scores
         applyScoreList(enriched, { ppPending: false })
     }
-
-    if (missingScores) retry()
 }
 
 function int(id) { return parseInt(document.getElementById(id).value, 10) }
@@ -1811,15 +1813,14 @@ const statusText = document.getElementById('status-text')
 
 async function updateStatus() {
     const status = await window.api.GetConnectionStatus()
-    const is_connected = status.data ? status.data.connected : false
-    const isInitialSync = !hasInitializedStatus
-    hasInitializedStatus = true
-    const justConnected = is_connected && !connected
-    connected = is_connected
+    connected = Boolean(status.data?.connected)
     statusDot.classList.toggle('connected', connected)
     statusText.textContent = connected ? 'Connected' : 'Disconnected'
-    if (isInitialSync && justConnected && !IS_DETACHED_WINDOW && !manualRefreshing) {
-        refreshRoomList()
+    if (connected && !hasLoadedInitialRooms) {
+        hasLoadedInitialRooms = true
+        if (!IS_DETACHED_WINDOW && !manualRefreshing) {
+            refreshRoomList()
+        }
     }
 }
 updateStatus()
@@ -2039,8 +2040,11 @@ function commandHandler(message) {
     const commands = {
         "/roll": (args) => {
             if (!room) return
-            const parsed = parseInt(args[0], 10)
-            const max = Number.isFinite(parsed) && parsed > 0 ? parsed : 100
+            if (args[0] !== undefined && (!/^\d+$/.test(args[0]) || Number(args[0]) <= 0)) {
+                room.addSystemMsg('Usage: !roll [max]')
+                return
+            }
+            const max = args[0] !== undefined ? Number(args[0]) : 100
             osu.Roll(room.id, { max })
         },
         "/savelog": () => {
@@ -2058,7 +2062,7 @@ function commandHandler(message) {
     }
     commands["!roll"] = commands["/roll"]
     const parts = message.trim().split(/\s+/)
-    const trigger = parts[0]?.toLowerCase()
+    const trigger = parts[0]?.replace(/^！/, '!').toLowerCase()
     if (commands[trigger] != undefined) {
         commands[trigger](parts.slice(1))
         return true
