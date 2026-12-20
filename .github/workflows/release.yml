@@ -1,0 +1,149 @@
+name: Cloud Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v0.8.1-mzir-1)"
+        required: true
+        type: string
+      run_id:
+        description: "Optional existing CI run ID to publish without rebuilding"
+        required: false
+        default: ""
+        type: string
+      make_latest:
+        description: "Mark release as Latest"
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  build:
+    if: ${{ inputs.run_id == '' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-latest
+          - windows-2022
+
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Compile tailwind css
+        run: npx @tailwindcss/cli -i ./src/renderer/css/tailwind-input.css -o ./src/renderer/css/tailwind.css
+
+      - name: Generate sources
+        run: npm run gensources
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Run unit tests
+        run: npm test
+
+      - name: Build packages
+        run: npm run make
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: apl-ref-${{ matrix.os }}
+          path: out/make/**
+          if-no-files-found: error
+
+  publish:
+    needs: [build]
+    if: ${{ always() && (needs.build.result == 'success' || needs.build.result == 'skipped') }}
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download artifacts from current run
+        if: ${{ inputs.run_id == '' }}
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Download artifacts from existing CI run
+        if: ${{ inputs.run_id != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.run_id }}
+        run: |
+          mkdir -p artifacts
+          gh run download "$RUN_ID" -R "$GITHUB_REPOSITORY" -D artifacts
+
+      - name: Collect and verify platform packages
+        id: collect
+        run: |
+          mkdir -p dist
+          WIN_ZIP=$(find artifacts -type f -name '*win32-x64*.zip' | head -n 1)
+          LIN_ZIP=$(find artifacts -type f -name '*linux-x64*.zip' | head -n 1)
+          if [ -z "$WIN_ZIP" ] || [ -z "$LIN_ZIP" ]; then
+            echo "Missing expected platform zip packages" >&2
+            find artifacts -maxdepth 4 -type f >&2
+            exit 1
+          fi
+          cp "$WIN_ZIP" dist/
+          cp "$LIN_ZIP" dist/
+          echo "=== Release Assets SHA-256 ==="
+          (cd dist && sha256sum *.zip)
+
+      - name: Upload assets and publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          MAKE_LATEST: ${{ inputs.make_latest }}
+        run: |
+          EXISTING_ID=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=20" --jq ".[] | select(.tag_name == \"$TAG\") | .id" | head -n 1)
+          if [ -n "$EXISTING_ID" ]; then
+            echo "Found existing release id=$EXISTING_ID for $TAG"
+            for f in dist/*.zip; do
+              NAME=$(basename "$f")
+              OLD_ASSET_ID=$(gh api "repos/$GITHUB_REPOSITORY/releases/$EXISTING_ID/assets" --jq ".[] | select(.name == \"$NAME\") | .id" | head -n 1)
+              if [ -n "$OLD_ASSET_ID" ]; then
+                gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/assets/$OLD_ASSET_ID"
+              fi
+              echo "Uploading $NAME..."
+              curl -fsSL -X POST \
+                -H "Authorization: Bearer $GH_TOKEN" \
+                -H "Accept: application/vnd.github+json" \
+                -H "Content-Type: application/zip" \
+                --data-binary "@$f" \
+                "https://uploads.github.com/repos/$GITHUB_REPOSITORY/releases/$EXISTING_ID/assets?name=$NAME" >/dev/null
+            done
+            if [ "$MAKE_LATEST" = "true" ]; then
+              gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$EXISTING_ID" -F draft=false -f make_latest=true >/dev/null
+            else
+              gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$EXISTING_ID" -F draft=false >/dev/null
+            fi
+          else
+            echo "Creating new release for $TAG"
+            LATEST_FLAG=""
+            if [ "$MAKE_LATEST" = "true" ]; then
+              LATEST_FLAG="--latest"
+            fi
+            gh release create "$TAG" dist/*.zip -R "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" \
+              --title "$TAG" \
+              --generate-notes \
+              $LATEST_FLAG
+          fi
+          gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json tagName,name,isDraft,isLatest,url,assets
