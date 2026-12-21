@@ -37,10 +37,23 @@ import {
     addCustomModPreset,
     removeCustomModPreset,
     resetModPresets,
-    resolvePresetForMode,
-    exportModPresetsJson,
-    importModPresetsJson
+    resolvePresetForMode
 } from "./presets.js"
+import {
+    APP_SETTINGS_STORAGE_KEY,
+    getAppSettings,
+    updateLanguage,
+    updateTimerSettings,
+    updateRoomDefaults,
+    addTimerReasonPreset,
+    updateTimerReasonPreset,
+    removeTimerReasonPreset,
+    resetTimerReasonPresets,
+    resetAllAppSettings,
+    exportAppSettingsJson,
+    importAppSettingsJson
+} from "./appSettings.js"
+import { setLocale, t, applyI18n } from "./i18n.js"
 
 window.console.error = (...args) => {
     log.error(args.join(', '))
@@ -80,7 +93,7 @@ function updateSoundIcon() {
     if (!soundToggle) return
     const muted = isSoundMuted()
     soundToggle.textContent = muted ? '🔇' : '🔔'
-    soundToggle.title = muted ? 'Notification sound muted (click to unmute)' : 'Notification sound enabled (click to mute)'
+    soundToggle.title = muted ? t('nav.soundMutedTitle') : t('nav.soundOnTitle')
 }
 soundToggle?.addEventListener('click', () => {
     setSoundMuted(!isSoundMuted())
@@ -145,7 +158,14 @@ function attachEventQueue(targetRoom) {
     targetRoom.queue = new EventQueue(targetRoom, (kickedRoomId, wasActive) => {
         delete rooms[kickedRoomId]
         setRoomUnread(kickedRoomId, UNREAD_LEVEL.NONE)
-        if (room?.id === kickedRoomId) room = null
+        if (room?.id === kickedRoomId) {
+            room = null
+            if (timerReasonInput) {
+                timerReasonInput.value = ''
+                syncTimerReasonUI()
+            }
+            syncRefreshButtonTitle()
+        }
         if (desiredRoomId === kickedRoomId) desiredRoomId = null
         reportMainOpenRooms()
         if (IS_DETACHED_WINDOW && kickedRoomId === DETACHED_ROOM_ID) {
@@ -188,10 +208,49 @@ function recordSentHistory(targetRoom, text) {
     }
 }
 
+const timerReasonInput = document.getElementById('timer-reason-input')
+const timerReasonClearBtn = document.getElementById('timer-reason-clear')
+const timerReasonPresetsEl = document.getElementById('timer-reason-presets')
+
+function syncTimerReasonUI() {
+    const current = timerReasonInput?.value?.trim() ?? ''
+    timerReasonClearBtn?.classList.toggle('hidden', !current)
+    const btns = timerReasonPresetsEl?.querySelectorAll('.timer-preset-btn') ?? []
+    for (const btn of btns) {
+        btn.classList.toggle('timer-preset-active', current !== '' && current === btn.dataset.timerReason)
+    }
+}
+
+function renderTimerReasonPresets() {
+    if (!timerReasonPresetsEl) return
+    const presets = getAppSettings().timer.reasonPresets
+    timerReasonPresetsEl.innerHTML = ''
+    for (const preset of presets) {
+        const btn = document.createElement('button')
+        btn.type = 'button'
+        btn.dataset.timerReason = preset.label
+        btn.className = 'timer-preset-btn'
+        if (preset.color === 'red') btn.classList.add('timer-preset-red')
+        else if (preset.color === 'blue') btn.classList.add('timer-preset-blue')
+        else btn.classList.add('col-span-2')
+        btn.textContent = preset.label
+        btn.addEventListener('click', () => {
+            if (!timerReasonInput) return
+            const nextVal = timerReasonInput.value.trim() === preset.label ? '' : preset.label
+            timerReasonInput.value = nextVal
+            if (room) room.timer_reason_draft = nextVal
+            syncTimerReasonUI()
+        })
+        timerReasonPresetsEl.appendChild(btn)
+    }
+    syncTimerReasonUI()
+}
+
 function showRoom(targetRoom) {
     const switchedRoom = room !== targetRoom
     if (room && switchedRoom) {
         room.chat_draft = chatInputEl.value
+        if (timerReasonInput) room.timer_reason_draft = timerReasonInput.value
         room.active = false
     }
     room = targetRoom
@@ -200,6 +259,10 @@ function showRoom(targetRoom) {
     if (switchedRoom) {
         resetChatHistoryNav()
         chatInputEl.value = room.chat_draft
+        if (timerReasonInput) {
+            timerReasonInput.value = room.timer_reason_draft ?? ''
+            syncTimerReasonUI()
+        }
     }
     hideRoomCreation()
     room.showRoomActions()
@@ -223,6 +286,7 @@ function removeRoomLocal(targetRoom) {
     if (!targetRoom) return
     const id = targetRoom.id
     const wasActive = room === targetRoom
+    targetRoom.stopLocalTimer(true)
     targetRoom.stopServerCountdown()
     delete rooms[id]
     setRoomUnread(id, UNREAD_LEVEL.NONE)
@@ -236,6 +300,10 @@ function removeRoomLocal(targetRoom) {
     if (wasActive) {
         targetRoom.hideUI()
         room = null
+        if (timerReasonInput) {
+            timerReasonInput.value = ''
+            syncTimerReasonUI()
+        }
         syncRefreshButtonTitle()
     } else {
         refreshRoomList()
@@ -255,9 +323,17 @@ window.addEventListener('storage', (e) => {
     if (!e?.key || e.key === CHAT_PREFS_KEY) {
         syncChatToolbarUI()
         room?.refreshChatMetadata()
+        if (appSettingsModal?.classList.contains('visible')) syncAppSettingsModalUI()
     }
     if (!e?.key || e.key === PRESETS_STORAGE_KEY) {
         renderModPresets()
+        if (appSettingsModal?.classList.contains('visible')) renderSettingsModPresetsList()
+    }
+    if (!e?.key || e.key === APP_SETTINGS_STORAGE_KEY) {
+        applyLanguage(getAppSettings().language)
+        renderTimerReasonPresets()
+        applyRoomDefaultsToForm()
+        if (appSettingsModal?.classList.contains('visible')) syncAppSettingsModalUI()
     }
     if (!e?.key || e.key === 'theme') {
         document.documentElement.classList.toggle('dark', localStorage.getItem('theme') !== 'light')
@@ -285,6 +361,7 @@ async function dockCurrentRoom() {
         if (target) {
             target.pauseTimersForTransfer()
             target.chat_draft = chatInputEl.value
+            if (timerReasonInput) target.timer_reason_draft = timerReasonInput.value
             snapshot = target.serialize()
             delete rooms[target.id]
             room = null
@@ -315,13 +392,26 @@ async function detachRoomById(id, bounds = null) {
         }
         const target = rooms[numId]
         const wasActive = room === target
+        const prevLocalTimer = target.local_timer && target.local_timer.endAt > Date.now()
+            ? { endAt: target.local_timer.endAt, reason: target.local_timer.reason, lastAnnounced: target.local_timer.lastAnnounced }
+            : null
         const prevServerCountdowns = Array.from(target.server_countdowns.values()).map(cd => ({ ...cd }))
         target.pauseTimersForTransfer()
-        if (wasActive) target.chat_draft = chatInputEl.value
+        if (wasActive) {
+            target.chat_draft = chatInputEl.value
+            if (timerReasonInput) target.timer_reason_draft = timerReasonInput.value
+        }
         const snapshot = target.serialize()
         const res = await window.api.windows.DetachRoom(numId, snapshot, bounds)
         if (!res?.success) {
             // 拆出失败时恢复定时器，避免丢失
+            if (prevLocalTimer && prevLocalTimer.endAt > Date.now()) {
+                target.startLocalTimer(Math.ceil((prevLocalTimer.endAt - Date.now()) / 1000), prevLocalTimer.reason, {
+                    announceStart: false,
+                    endAt: prevLocalTimer.endAt,
+                    lastAnnounced: prevLocalTimer.lastAnnounced
+                })
+            }
             for (const cd of prevServerCountdowns) {
                 if (cd.endAt > Date.now()) {
                     target.startServerCountdown((cd.endAt - Date.now()) / 1000, cd.type, cd.id, cd.endAt, cd.reason ?? "")
@@ -340,6 +430,10 @@ async function detachRoomById(id, bounds = null) {
             } else {
                 target.hideUI()
                 room = null
+                if (timerReasonInput) {
+                    timerReasonInput.value = ''
+                    syncTimerReasonUI()
+                }
                 syncRefreshButtonTitle()
             }
         }
@@ -426,6 +520,7 @@ window.api.windows.onRoomSynced(async ({ roomId, success, data, error, reloadPro
 // ── 启动版本更新提示条（仅主窗口）───────────────────────────────────────────
 
 let pendingUpdateUrl = null
+let pendingUpdateInfo = null
 
 function showUpdateBanner(info) {
     if (IS_DETACHED_WINDOW || !info?.hasUpdate || !info.releaseUrl) return
@@ -433,7 +528,11 @@ function showUpdateBanner(info) {
     const textEl = document.getElementById('update-banner-text')
     if (!banner || !textEl) return
     pendingUpdateUrl = info.releaseUrl
-    textEl.textContent = `New version ${info.latestVersion} available (current: v${window.version})`
+    pendingUpdateInfo = info
+    textEl.textContent = t('update.availableDetail', {
+        latest: info.latestVersion,
+        current: `v${window.version}`
+    })
     banner.classList.remove('hidden')
 }
 
@@ -463,9 +562,9 @@ document.getElementById('room-badge').addEventListener('click', () => {
     if (!room) return
     try {
         navigator.clipboard.writeText("https://osu.ppy.sh/multiplayer/rooms/" + room.id)
-        showToast("Copied to clipboard!")
+        showToast(t('toast.copied'))
     } catch {
-        showToast("Failed to copy. idk what happened")
+        showToast(t('toast.copyFailed'))
     }
 })
 
@@ -474,16 +573,14 @@ let manualRefreshing = false
 function syncRefreshButtonTitle() {
     const btn = document.getElementById('refresh-room-btn')
     if (!btn) return
-    btn.title = room
-        ? 'Reconnect and sync all rooms. Shift + click to reload profiles for this room.'
-        : 'Reconnect and sync all rooms. Shift + click to reload all profiles.'
+    btn.title = room ? t('nav.refreshTitleRoom') : t('nav.refreshTitleHome')
 }
 
 async function refreshClient(target, hard) {
     if (manualRefreshing) return
     const btn = document.getElementById('refresh-room-btn')
     btn.disabled = true
-    btn.textContent = 'Refreshing…'
+    btn.textContent = t('nav.refreshing')
     manualRefreshing = true
     try {
         const ids = hard && target ? [...new Set([...Object.keys(target.players).map(Number), ...target.ref_ids])] : []
@@ -491,17 +588,17 @@ async function refreshClient(target, hard) {
         if (!result?.success) throw new Error(result?.error ?? 'Reconnect failed')
         const { issues = [], connected: refOk, chatConnected } = result.data
         if (issues.length) {
-            const label = !refOk && !chatConnected ? 'Refresh failed' : 'Partial refresh'
-            showToast(label + ': ' + issues.join(', '), 6000)
+            const key = !refOk && !chatConnected ? 'toast.refreshFailedIssues' : 'toast.partialRefresh'
+            showToast(t(key, { issues: issues.join(', ') }), 6000)
             return
         }
-        showToast(target ? 'Room refreshed!' : 'Room list refreshed!')
+        showToast(target ? t('toast.roomRefreshed') : t('toast.roomListRefreshed'))
     } catch (error) {
-        showToast('Refresh failed: ' + error.message)
+        showToast(t('toast.refreshFailed', { error: error.message }))
     } finally {
         manualRefreshing = false
         btn.disabled = false
-        btn.textContent = '↻ Refresh'
+        btn.textContent = t('nav.refresh')
     }
 }
 
@@ -561,7 +658,7 @@ async function cmdRunner(room_id, cmd, ...args) {
                 targetRoom.addSystemMsg('Usage: !mp start [seconds]')
                 return
             }
-            return osu.StartMatch(room_id, { countdown: secs })
+            return startMatchWithTimerCleanup(targetRoom, secs)
         },
         "abort": () => { return osu.AbortMatch(room_id) },
         "team": async () => { return osu.MoveUser(room_id, { user_id: await ircStyleUsername(args[0], targetRoom), team: args[1] }) },
@@ -601,7 +698,7 @@ async function cmdRunner(room_id, cmd, ...args) {
         },
         "aborttimer": async () => {
             const hasMatchStart = targetRoom.hasServerCountdownType("match_start") || targetRoom.status === "Countdown"
-            const hasTimer = targetRoom.hasServerCountdownType("timer")
+            const hasTimer = targetRoom.hasActiveTimer()
             if (hasMatchStart && hasTimer) {
                 const [matchRes, timerRes] = await Promise.all([
                     osu.StopMatchCountdown(room_id),
@@ -627,8 +724,8 @@ async function cmdRunner(room_id, cmd, ...args) {
         },
         "close": async () => {
             const ok = await confirmUI(
-                'Close Room',
-                'Are you sure you want to permanently close room ' + targetRoom.id + '? This cannot be undone.'
+                t('confirm.closeRoomTitle'),
+                t('confirm.closeRoomBody', { id: targetRoom.id })
             )
             if (!ok) return
             const res = await osu.CloseRoom(targetRoom.id)
@@ -669,15 +766,6 @@ function syncChatToolbarUI() {
     if (autoBtn) {
         autoBtn.classList.toggle('chat-toolbar-active', prefs.autoScroll)
     }
-    const tsBtn = document.getElementById('chat-timestamps-btn')
-    if (tsBtn) {
-        tsBtn.classList.toggle('chat-toolbar-active', prefs.showTimestamps)
-    }
-    const utcBtn = document.getElementById('chat-utc-btn')
-    if (utcBtn) {
-        utcBtn.textContent = prefs.useUTC ? 'UTC' : 'Local'
-        utcBtn.classList.toggle('chat-toolbar-active', prefs.useUTC)
-    }
 }
 
 async function saveCurrentChatLog() {
@@ -693,9 +781,9 @@ async function saveCurrentChatLog() {
         content
     )
     if (res?.success && !res.data?.cancelled) {
-        showToast("Chat log saved!")
+        showToast(t('toast.chatLogSaved'))
     } else if (res && !res.success) {
-        showToast(`Failed to save chat log: ${res.error ?? 'Unknown error'}`)
+        showToast(t('toast.chatLogSaveFailed', { error: res.error ?? 'Unknown error' }))
     }
 }
 
@@ -706,18 +794,6 @@ document.getElementById('chat-autoscroll-btn')?.addEventListener('click', () => 
         const chatbox = document.getElementById('chat-messages')
         if (chatbox) chatbox.scrollTop = chatbox.scrollHeight
     }
-})
-
-document.getElementById('chat-timestamps-btn')?.addEventListener('click', () => {
-    setChatPrefs({ showTimestamps: !getChatPrefs().showTimestamps })
-    syncChatToolbarUI()
-    room?.refreshChatMetadata()
-})
-
-document.getElementById('chat-utc-btn')?.addEventListener('click', () => {
-    setChatPrefs({ useUTC: !getChatPrefs().useUTC })
-    syncChatToolbarUI()
-    room?.refreshChatMetadata()
 })
 
 document.getElementById('chat-savelog-btn')?.addEventListener('click', () => {
@@ -734,7 +810,7 @@ async function applyPresetToCurrentMap(preset) {
     const mode = curItem?.ruleset_id ?? room.mode ?? 0
     const resolved = resolvePresetForMode(preset, mode)
     if (!resolved.success) {
-        showToast(`Preset error: ${resolved.error}`)
+        showToast(t('toast.presetError', { error: resolved.error }))
         return
     }
     const res = await osu.EditCurrentPlaylistItem(room.id, {
@@ -743,9 +819,9 @@ async function applyPresetToCurrentMap(preset) {
         freestyle: resolved.data.freestyle
     })
     if (res?.success) {
-        showToast(`Applied preset: ${preset.name}`)
+        showToast(t('toast.presetApplied', { name: preset.name }))
     } else {
-        showToast(`Failed to apply preset: ${res?.error ?? 'Unknown error'}`)
+        showToast(t('toast.presetApplyFailed', { error: res?.error ?? 'Unknown error' }))
     }
 }
 
@@ -789,6 +865,7 @@ function renderModPresets() {
                 e.stopPropagation()
                 removeCustomModPreset(preset.id)
                 renderModPresets()
+                renderSettingsModPresetsList()
             })
             btn.appendChild(del)
             bar.appendChild(btn)
@@ -814,59 +891,15 @@ function renderModPresets() {
     }
 }
 
-document.getElementById('toggle-custom-preset-btn')?.addEventListener('click', () => {
-    document.getElementById('custom-preset-form')?.classList.toggle('hidden')
-})
-
-document.getElementById('custom-preset-cancel')?.addEventListener('click', () => {
-    document.getElementById('custom-preset-form')?.classList.add('hidden')
+document.getElementById('manage-mod-presets-btn')?.addEventListener('click', () => {
+    openAppSettingsModal('mod-presets')
 })
 
 document.getElementById('custom-preset-reset')?.addEventListener('click', () => {
     resetModPresets()
     renderModPresets()
-    showToast('Reset presets to defaults (NM, HD, HR, DT, FM)')
-})
-
-document.getElementById('custom-preset-export')?.addEventListener('click', async () => {
-    const json = exportModPresetsJson()
-    const res = await window.api.api.SaveDialog(
-        'Export Mod Presets',
-        'apl_ref_mod_presets.json',
-        json
-    )
-    if (res?.success && !res.data?.cancelled) {
-        showToast('Mod presets exported!')
-    } else if (res && !res.success) {
-        showToast(`Failed to export presets: ${res.error ?? 'Unknown error'}`)
-    }
-})
-
-const customPresetImportFile = document.getElementById('custom-preset-import-file')
-document.getElementById('custom-preset-import')?.addEventListener('click', () => {
-    if (!customPresetImportFile) return
-    customPresetImportFile.value = ''
-    customPresetImportFile.click()
-})
-
-customPresetImportFile?.addEventListener('change', async () => {
-    const file = customPresetImportFile.files?.[0]
-    if (!file) return
-    try {
-        const text = await file.text()
-        const mode = room?.mode ?? 0
-        const res = importModPresetsJson(text, { mode, replace: true })
-        if (!res.success) {
-            showToast(`Import failed: ${res.error}`)
-            return
-        }
-        renderModPresets()
-        showToast(`Imported ${res.count} mod preset${res.count === 1 ? '' : 's'}!`)
-    } catch (err) {
-        showToast(`Import failed: ${err?.message ?? 'Unable to read file.'}`)
-    } finally {
-        customPresetImportFile.value = ''
-    }
+    renderSettingsModPresetsList()
+    showToast(t('toast.modPresetsReset'))
 })
 
 document.getElementById('custom-preset-save')?.addEventListener('click', () => {
@@ -880,13 +913,13 @@ document.getElementById('custom-preset-save')?.addEventListener('click', () => {
     const freestyle = Boolean(fsEl?.checked)
 
     if (!name) {
-        showToast('Please enter a preset label.')
+        showToast(t('toast.enterPresetLabel'))
         return
     }
     const mode = room?.mode ?? 0
     const validation = resolvePresetForMode({ required, allowed, freestyle }, mode)
     if (!validation.success) {
-        showToast(`Invalid preset mods: ${validation.error}`)
+        showToast(t('toast.invalidPresetMods', { error: validation.error }))
         return
     }
     const added = addCustomModPreset({ name, required, allowed, freestyle })
@@ -898,12 +931,385 @@ document.getElementById('custom-preset-save')?.addEventListener('click', () => {
     if (reqEl) reqEl.value = ''
     if (allowEl) allowEl.value = ''
     if (fsEl) fsEl.checked = false
-    document.getElementById('custom-preset-form')?.classList.add('hidden')
     renderModPresets()
-    showToast(`Saved preset: ${name}`)
+    renderSettingsModPresetsList()
+    showToast(t('toast.presetSaved', { name }))
 })
 
 renderModPresets()
+
+// ── 统一全局设置面板（General/Chat · Timer · Mod Presets · Room Defaults）────
+
+const appSettingsModal = document.getElementById('app-settings-modal')
+const appSettingsTabsEl = document.getElementById('app-settings-tabs')
+const SETTINGS_TABS = ['chat', 'timer', 'mod-presets', 'room-defaults']
+let activeSettingsTab = 'chat'
+
+function selectAppSettingsTab(tabName) {
+    activeSettingsTab = SETTINGS_TABS.includes(tabName) ? tabName : 'chat'
+    for (const btn of appSettingsTabsEl?.querySelectorAll('.app-settings-tab') ?? []) {
+        btn.classList.toggle('app-settings-tab-active', btn.dataset.settingsTab === activeSettingsTab)
+    }
+    for (const key of SETTINGS_TABS) {
+        document.getElementById(`settings-panel-${key}`)?.classList.toggle('hidden', key !== activeSettingsTab)
+    }
+}
+
+function renderSettingsTimerPresetsList() {
+    const listEl = document.getElementById('setting-timer-presets-list')
+    if (!listEl) return
+    const presets = getAppSettings().timer.reasonPresets
+    listEl.innerHTML = ''
+    if (presets.length === 0) {
+        const empty = document.createElement('div')
+        empty.className = 'text-xs text-gray-500 dark:text-gray-400 italic'
+        empty.textContent = t('settings.noReasonPresets')
+        listEl.appendChild(empty)
+        return
+    }
+    for (const preset of presets) {
+        const row = document.createElement('div')
+        row.className = 'flex items-center gap-1.5'
+        row.dataset.timerPresetId = preset.id
+
+        const input = document.createElement('input')
+        input.type = 'text'
+        input.value = preset.label
+        input.className = 'timer-preset-edit-label flex-1 min-w-0 text-xs px-2 py-1 rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-800 dark:text-gray-100'
+        input.addEventListener('change', () => {
+            const nextLabel = input.value.trim()
+            if (!nextLabel) {
+                input.value = preset.label
+                return
+            }
+            updateTimerReasonPreset(preset.id, { label: nextLabel })
+            renderTimerReasonPresets()
+        })
+
+        const colorSel = document.createElement('select')
+        colorSel.className = 'timer-preset-edit-color text-xs px-1.5 py-1 rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-800 dark:text-gray-100'
+        for (const [val, textKey] of [['neutral', 'settings.colorNeutral'], ['red', 'settings.colorRed'], ['blue', 'settings.colorBlue']]) {
+            const opt = document.createElement('option')
+            opt.value = val
+            opt.textContent = t(textKey)
+            colorSel.appendChild(opt)
+        }
+        colorSel.value = preset.color
+        colorSel.addEventListener('change', () => {
+            updateTimerReasonPreset(preset.id, { color: colorSel.value })
+            renderTimerReasonPresets()
+        })
+
+        const delBtn = document.createElement('button')
+        delBtn.type = 'button'
+        delBtn.className = 'timer-preset-delete-btn text-xs px-2 py-1 rounded bg-red-600/15 hover:bg-red-600/30 text-red-700 dark:text-red-300 cursor-pointer shrink-0'
+        delBtn.textContent = '×'
+        delBtn.title = 'Remove reason preset'
+        delBtn.addEventListener('click', () => {
+            removeTimerReasonPreset(preset.id)
+            renderTimerReasonPresets()
+            renderSettingsTimerPresetsList()
+        })
+
+        row.appendChild(input)
+        row.appendChild(colorSel)
+        row.appendChild(delBtn)
+        listEl.appendChild(row)
+    }
+}
+
+function renderSettingsModPresetsList() {
+    const listEl = document.getElementById('setting-mod-presets-list')
+    if (!listEl) return
+    const presets = getAllModPresets()
+    listEl.innerHTML = ''
+    if (presets.length === 0) {
+        const empty = document.createElement('div')
+        empty.className = 'text-xs text-gray-500 dark:text-gray-400 italic'
+        empty.textContent = t('settings.noModPresets')
+        listEl.appendChild(empty)
+        return
+    }
+    for (const preset of presets) {
+        const row = document.createElement('div')
+        row.className = 'flex items-center justify-between gap-2 px-2.5 py-1.5 rounded bg-gray-100 dark:bg-gray-700/70 text-xs'
+        const meta = []
+        if (preset.required) meta.push(`Req: ${preset.required}`)
+        if (preset.allowed) meta.push(`Allow: ${preset.allowed}`)
+        if (preset.freestyle) meta.push('Freestyle')
+        const info = document.createElement('span')
+        info.className = 'truncate text-gray-800 dark:text-gray-100'
+        info.textContent = `${preset.name}${meta.length ? ` (${meta.join(' · ')})` : ' (No Mod)'}`
+
+        const delBtn = document.createElement('button')
+        delBtn.type = 'button'
+        delBtn.className = 'settings-mod-preset-delete px-2 py-0.5 rounded bg-red-600/15 hover:bg-red-600/30 text-red-700 dark:text-red-300 cursor-pointer shrink-0'
+        delBtn.textContent = t('modal.remove')
+        delBtn.addEventListener('click', () => {
+            removeCustomModPreset(preset.id)
+            renderModPresets()
+            renderSettingsModPresetsList()
+        })
+
+        row.appendChild(info)
+        row.appendChild(delBtn)
+        listEl.appendChild(row)
+    }
+}
+
+function applyRoomDefaultsToForm() {
+    const d = getAppSettings().roomDefaults
+    const rulesetEl = document.getElementById('make-ruleset-id')
+    const beatmapEl = document.getElementById('make-beatmap-id')
+    const nameEl = document.getElementById('make-room-name')
+    const maxEl = document.getElementById('make-room-max-participants')
+    if (rulesetEl) rulesetEl.value = String(d.rulesetId)
+    if (beatmapEl) beatmapEl.value = String(d.beatmapId)
+    if (nameEl) nameEl.value = d.roomName
+    for (const radio of Array.from(document.getElementsByName('make_match_type') ?? [])) {
+        radio.checked = radio.value === d.matchType
+    }
+    if (document.getElementById('make-room-unlimited') && maxEl) {
+        if (d.unlimited) {
+            maxEl.value = ''
+            setUnlimited('make-room-unlimited', 'make-room-max-participants', 'make-room-slots-error', true)
+        } else {
+            maxEl.value = String(d.maxParticipants)
+            setUnlimited('make-room-unlimited', 'make-room-max-participants', 'make-room-slots-error', false)
+        }
+    }
+}
+
+function applyLanguage(locale) {
+    setLocale(locale)
+    applyI18n(document)
+    updateSoundIcon()
+    syncRefreshButtonTitle()
+    const statusEl = document.getElementById('status-text')
+    if (statusEl) {
+        statusEl.textContent = connected ? t('nav.connected') : t('nav.disconnected')
+    }
+    const expandBtn = document.getElementById('expand-events')
+    if (expandBtn) {
+        const expanded = expandBtn.getAttribute('aria-expanded') === 'true'
+        expandBtn.textContent = expanded ? t('right.collapse') : t('right.expand')
+    }
+    if (pendingUpdateInfo) {
+        showUpdateBanner(pendingUpdateInfo)
+    }
+    if (room?.active) {
+        room.updateUI()
+        if (room.msg_history.length === 0) room.renderChat(false)
+    }
+    if (appSettingsModal?.classList.contains('visible')) {
+        renderSettingsTimerPresetsList()
+        renderSettingsModPresetsList()
+    }
+    window.refreshRefereesModal?.()
+}
+
+function syncAppSettingsModalUI() {
+    const s = getAppSettings()
+    const langEl = document.getElementById('setting-language')
+    if (langEl) langEl.value = s.language
+    const tsEl = document.getElementById('setting-chat-timestamps')
+    const utcEl = document.getElementById('setting-chat-utc')
+    if (tsEl) tsEl.checked = s.chat.showTimestamps
+    if (utcEl) utcEl.checked = s.chat.useUTC
+
+    for (const radio of Array.from(document.getElementsByName('setting_timer_mode') ?? [])) {
+        radio.checked = radio.value === s.timer.mode
+    }
+    const autoCancelEl = document.getElementById('setting-timer-autocancel')
+    if (autoCancelEl) autoCancelEl.checked = s.timer.autoCancelOnStart
+    renderSettingsTimerPresetsList()
+    renderSettingsModPresetsList()
+
+    const rd = s.roomDefaults
+    const rdRuleset = document.getElementById('setting-default-ruleset')
+    const rdBeatmap = document.getElementById('setting-default-beatmap')
+    const rdUnlim = document.getElementById('setting-default-unlimited')
+    const rdMax = document.getElementById('setting-default-max-participants')
+    const rdName = document.getElementById('setting-default-room-name')
+    if (rdRuleset) rdRuleset.value = String(rd.rulesetId)
+    if (rdBeatmap) rdBeatmap.value = String(rd.beatmapId)
+    for (const radio of Array.from(document.getElementsByName('setting_default_match_type') ?? [])) {
+        radio.checked = radio.value === rd.matchType
+    }
+    if (rdUnlim) rdUnlim.checked = rd.unlimited
+    if (rdMax) {
+        rdMax.value = String(rd.maxParticipants)
+        rdMax.disabled = rd.unlimited
+    }
+    if (rdName) rdName.value = rd.roomName
+}
+
+function openAppSettingsModal(tabName = activeSettingsTab) {
+    selectAppSettingsTab(tabName)
+    syncAppSettingsModalUI()
+    appSettingsModal?.classList.add('visible')
+}
+
+function closeAppSettingsModal() {
+    appSettingsModal?.classList.remove('visible')
+}
+
+document.getElementById('app-settings-btn')?.addEventListener('click', () => {
+    openAppSettingsModal()
+})
+document.getElementById('app-settings-close')?.addEventListener('click', closeAppSettingsModal)
+document.getElementById('app-settings-close-x')?.addEventListener('click', closeAppSettingsModal)
+appSettingsModal?.addEventListener('click', (e) => {
+    if (e.target === appSettingsModal) closeAppSettingsModal()
+})
+window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && appSettingsModal?.classList.contains('visible')) {
+        closeAppSettingsModal()
+    }
+})
+for (const btn of appSettingsTabsEl?.querySelectorAll('.app-settings-tab') ?? []) {
+    btn.addEventListener('click', () => selectAppSettingsTab(btn.dataset.settingsTab))
+}
+
+// General / Chat 设置项
+document.getElementById('setting-language')?.addEventListener('change', (e) => {
+    const next = updateLanguage(e.target.value)
+    applyLanguage(next.language)
+})
+document.getElementById('setting-chat-timestamps')?.addEventListener('change', (e) => {
+    setChatPrefs({ showTimestamps: Boolean(e.target.checked) })
+    room?.refreshChatMetadata()
+})
+document.getElementById('setting-chat-utc')?.addEventListener('change', (e) => {
+    setChatPrefs({ useUTC: Boolean(e.target.checked) })
+    room?.refreshChatMetadata()
+})
+
+// Timer 设置项
+for (const radio of Array.from(document.getElementsByName('setting_timer_mode') ?? [])) {
+    radio.addEventListener('change', () => {
+        if (radio.checked) {
+            updateTimerSettings({ mode: radio.value })
+        }
+    })
+}
+document.getElementById('setting-timer-autocancel')?.addEventListener('change', (e) => {
+    updateTimerSettings({ autoCancelOnStart: Boolean(e.target.checked) })
+})
+document.getElementById('setting-timer-preset-add')?.addEventListener('click', () => {
+    const labelEl = document.getElementById('setting-timer-preset-label')
+    const colorEl = document.getElementById('setting-timer-preset-color')
+    const label = labelEl?.value?.trim() ?? ''
+    const color = colorEl?.value ?? 'neutral'
+    const res = addTimerReasonPreset({ label, color })
+    if (!res.success) {
+        showToast(res.error)
+        return
+    }
+    if (labelEl) labelEl.value = ''
+    renderTimerReasonPresets()
+    renderSettingsTimerPresetsList()
+})
+document.getElementById('setting-timer-presets-reset')?.addEventListener('click', () => {
+    resetTimerReasonPresets()
+    renderTimerReasonPresets()
+    renderSettingsTimerPresetsList()
+    showToast(t('toast.timerPresetsReset'))
+})
+
+// Room Defaults 设置项
+function saveRoomDefaultsFromModal() {
+    const rulesetId = parseInt(document.getElementById('setting-default-ruleset')?.value, 10)
+    const beatmapId = parseInt(document.getElementById('setting-default-beatmap')?.value, 10)
+    const matchTypeRadio = Array.from(document.getElementsByName('setting_default_match_type') ?? []).find(r => r.checked)
+    const unlimited = Boolean(document.getElementById('setting-default-unlimited')?.checked)
+    const maxEl = document.getElementById('setting-default-max-participants')
+    if (maxEl) maxEl.disabled = unlimited
+    const maxParticipants = parseInt(maxEl?.value, 10)
+    const roomName = document.getElementById('setting-default-room-name')?.value ?? ''
+    updateRoomDefaults({
+        rulesetId,
+        beatmapId,
+        matchType: matchTypeRadio?.value ?? 'head_to_head',
+        unlimited,
+        maxParticipants,
+        roomName
+    })
+    applyRoomDefaultsToForm()
+}
+
+for (const id of ['setting-default-ruleset', 'setting-default-beatmap', 'setting-default-unlimited', 'setting-default-max-participants', 'setting-default-room-name']) {
+    document.getElementById(id)?.addEventListener('change', saveRoomDefaultsFromModal)
+}
+for (const radio of Array.from(document.getElementsByName('setting_default_match_type') ?? [])) {
+    radio.addEventListener('change', saveRoomDefaultsFromModal)
+}
+
+// 整套配置导入 / 导出 / 重置
+document.getElementById('app-settings-export')?.addEventListener('click', async () => {
+    const json = exportAppSettingsJson()
+    const res = await window.api.api.SaveDialog(
+        'Export App Settings',
+        'apl_ref_settings.json',
+        json
+    )
+    if (res?.success && !res.data?.cancelled) {
+        showToast(t('toast.settingsExported'))
+    } else if (res && !res.success) {
+        showToast(t('toast.settingsExportFailed', { error: res.error ?? 'Unknown error' }))
+    }
+})
+
+const appSettingsImportFile = document.getElementById('app-settings-import-file')
+document.getElementById('app-settings-import')?.addEventListener('click', () => {
+    if (!appSettingsImportFile) return
+    appSettingsImportFile.value = ''
+    appSettingsImportFile.click()
+})
+appSettingsImportFile?.addEventListener('change', async () => {
+    const file = appSettingsImportFile.files?.[0]
+    if (!file) return
+    try {
+        const text = await file.text()
+        const mode = room?.mode ?? 0
+        const res = importAppSettingsJson(text, { mode })
+        if (!res.success) {
+            showToast(t('toast.importFailed', { error: res.error }))
+            return
+        }
+        applyLanguage(getAppSettings().language)
+        syncChatToolbarUI()
+        room?.refreshChatMetadata()
+        renderTimerReasonPresets()
+        renderModPresets()
+        applyRoomDefaultsToForm()
+        syncAppSettingsModalUI()
+        showToast(res.scope === 'modPresets'
+            ? (res.count === 1 ? t('toast.modPresetsImportedOne') : t('toast.modPresetsImportedMany', { count: res.count }))
+            : t('toast.settingsImported'))
+    } catch (err) {
+        showToast(t('toast.importFailed', { error: err?.message ?? 'Unable to read file.' }))
+    } finally {
+        appSettingsImportFile.value = ''
+    }
+})
+
+document.getElementById('app-settings-reset-all')?.addEventListener('click', async () => {
+    const ok = await confirmUI(
+        t('confirm.resetAllTitle'),
+        t('confirm.resetAllBody')
+    )
+    if (!ok) return
+    resetAllAppSettings()
+    applyLanguage(getAppSettings().language)
+    syncChatToolbarUI()
+    room?.refreshChatMetadata()
+    renderTimerReasonPresets()
+    renderModPresets()
+    applyRoomDefaultsToForm()
+    syncAppSettingsModalUI()
+    showToast(t('toast.allSettingsReset'))
+})
 
 // ── UI helpers ──────────────────────────────────────────────────────────────
 
@@ -1155,14 +1561,14 @@ document.getElementById('copy-scores-btn')?.addEventListener('click', async () =
     copyMenu.open = false
     const text = formatScoresForClipboard(currentScores())
     if (!text) {
-        showToast('No scores to copy.')
+        showToast(t('toast.noScoresToCopy'))
         return
     }
     try {
         await navigator.clipboard.writeText(text)
-        showToast('Scores copied!')
+        showToast(t('toast.scoresCopied'))
     } catch {
-        showToast('Failed to copy scores.')
+        showToast(t('toast.copyFailed'))
     }
 })
 
@@ -1463,9 +1869,15 @@ document.getElementById('home-button').addEventListener('click', async () => {
     if (room != undefined) {
         room.chat_draft = chatInputEl.value
         chatInputEl.value = ''
+        if (timerReasonInput) {
+            room.timer_reason_draft = timerReasonInput.value
+            timerReasonInput.value = ''
+            syncTimerReasonUI()
+        }
         room.hideUI()
         room = undefined
     }
+    applyRoomDefaultsToForm()
     syncRefreshButtonTitle()
 })
 
@@ -1682,7 +2094,7 @@ expandEventsBtn.addEventListener('click', () => {
     const rightbar = document.getElementById("room-rightbar")
     const expanded = rightbar.classList.toggle("grid-rows-[1fr_1fr_4fr]")
     rightbar.classList.toggle("grid-rows-[5fr_5fr_2fr]", !expanded)
-    expandEventsBtn.textContent = expanded ? "Collapse" : "Expand"
+    expandEventsBtn.textContent = expanded ? t("right.collapse") : t("right.expand")
     expandEventsBtn.setAttribute("aria-expanded", String(expanded))
 })
 
@@ -1717,8 +2129,8 @@ document.getElementById('invite-player-confirm').addEventListener('click', async
 
 const toggleLockBtn = document.getElementById('toggle-lock-btn')
 toggleLockBtn.addEventListener('click', async () => {
-    const unlocked = toggleLockBtn.textContent == "Unlocked"
-    await osu.SetLockState(room.id, { "locked": unlocked })
+    if (!room) return
+    await osu.SetLockState(room.id, { "locked": !room.locked })
 })
 
 document.getElementById('popup-invite-username').addEventListener('keydown', (event) => {
@@ -1765,19 +2177,19 @@ function renderRefereesModal() {
         if (ref.isSelf) {
             const badge = document.createElement('span')
             badge.className = 'text-xs px-1.5 py-0.5 rounded bg-purple-600 text-white shrink-0'
-            badge.textContent = 'You'
+            badge.textContent = t('referees.you')
             row.appendChild(badge)
         } else {
             const rmBtn = document.createElement('button')
             rmBtn.type = 'button'
             rmBtn.className = 'remove-ref-btn text-xs px-2 py-0.5 rounded bg-red-600 hover:bg-red-700 text-white cursor-pointer shrink-0'
-            rmBtn.textContent = 'Remove'
+            rmBtn.textContent = t('modal.remove')
             rmBtn.addEventListener('click', async () => {
                 const targetRoom = room
                 if (!targetRoom) return
                 const confirmed = await confirmUI(
-                    'Remove Referee',
-                    `Remove referee privileges from ${ref.username} (#${ref.id})?`
+                    t('referees.removeTitle'),
+                    t('referees.removeBody', { username: ref.username, id: ref.id })
                 )
                 if (!confirmed) return
                 const res = await osu.RemoveReferee(targetRoom.id, ref.id)
@@ -1847,7 +2259,7 @@ async function updateStatus() {
     const status = await window.api.GetConnectionStatus()
     connected = Boolean(status.data?.connected)
     statusDot.classList.toggle('connected', connected)
-    statusText.textContent = connected ? 'Connected' : 'Disconnected'
+    statusText.textContent = connected ? t('nav.connected') : t('nav.disconnected')
     if (connected && !hasLoadedInitialRooms) {
         hasLoadedInitialRooms = true
         if (!IS_DETACHED_WINDOW && !manualRefreshing) {
@@ -1940,53 +2352,58 @@ document.getElementById('change-settings-btn').addEventListener('click', async (
 
 // ── Match Control ──────────────────────────────────────────────────────────
 
-const timerReasonInput = document.getElementById('timer-reason-input')
-const timerReasonClearBtn = document.getElementById('timer-reason-clear')
-const timerReasonPresetBtns = document.getElementById('timer-reason-presets')?.querySelectorAll('.timer-preset-btn') ?? []
-
-function syncTimerReasonUI() {
-    const current = timerReasonInput?.value?.trim() ?? ''
-    timerReasonClearBtn?.classList.toggle('hidden', !current)
-    for (const btn of timerReasonPresetBtns) {
-        btn.classList.toggle('timer-preset-active', current !== '' && current === btn.dataset.timerReason)
-    }
-}
-
-timerReasonInput?.addEventListener('input', syncTimerReasonUI)
+timerReasonInput?.addEventListener('input', () => {
+    if (room) room.timer_reason_draft = timerReasonInput.value
+    syncTimerReasonUI()
+})
 timerReasonClearBtn?.addEventListener('click', () => {
     if (!timerReasonInput) return
     timerReasonInput.value = ''
+    if (room) room.timer_reason_draft = ''
     syncTimerReasonUI()
 })
-for (const btn of timerReasonPresetBtns) {
-    btn.addEventListener('click', () => {
-        if (!timerReasonInput) return
-        const preset = btn.dataset.timerReason ?? ''
-        timerReasonInput.value = timerReasonInput.value.trim() === preset ? '' : preset
-        syncTimerReasonUI()
-    })
+
+renderTimerReasonPresets()
+if (!IS_DETACHED_WINDOW) {
+    applyRoomDefaultsToForm()
 }
+applyLanguage(getAppSettings().language)
 
 const timer_times = [120, 90, 60]
 const start_times = [10, 5, 0]
 for (let t of timer_times) {
     document.getElementById(`timer-${t}`).addEventListener('click', async () => {
         if (!room) return
-        const reason = timerReasonInput ? timerReasonInput.value.trim() : ''
-        const res = await room.startTimer(t, reason)
-        if (res?.success !== false && timerReasonInput && reason) {
-            timerReasonInput.value = ''
-            syncTimerReasonUI()
+        const targetRoom = room
+        const sentReason = timerReasonInput ? timerReasonInput.value.trim() : ''
+        const res = await targetRoom.startTimer(t, sentReason)
+        if (res?.success !== false && sentReason) {
+            if (targetRoom.timer_reason_draft.trim() === sentReason) {
+                targetRoom.timer_reason_draft = ''
+            }
+            if (room === targetRoom && timerReasonInput && timerReasonInput.value.trim() === sentReason) {
+                timerReasonInput.value = ''
+                syncTimerReasonUI()
+            }
         }
     })
+}
+
+/**
+ * 发送开赛指令；成功后按设置自动停止当前房间活跃的普通计时器，避免开局后干扰游玩
+ */
+async function startMatchWithTimerCleanup(targetRoom, countdown) {
+    const res = await osu.StartMatch(targetRoom.id, { countdown })
+    if (res?.success && getAppSettings().timer.autoCancelOnStart && targetRoom.hasActiveTimer()) {
+        await targetRoom.stopTimer({ silent: true }).catch(() => {})
+    }
+    return res
 }
 
 for (let t of start_times) {
     document.getElementById(`start-${t}`).addEventListener('click', async () => {
         if (!room) return
-        await osu.StartMatch(room.id, {
-            'countdown': t
-        })
+        await startMatchWithTimerCleanup(room, t)
     })
 }
 
@@ -2007,8 +2424,8 @@ document.getElementById('close-room-btn').addEventListener('click', async () => 
     if (!room) return
     const target = room
     const ok = await confirmUI(
-        'Close Room',
-        'Are you sure you want to permanently close room ' + target.id + '? This cannot be undone.'
+        t('confirm.closeRoomTitle'),
+        t('confirm.closeRoomBody', { id: target.id })
     )
     if (!ok) return
     const result = await osu.CloseRoom(target.id)

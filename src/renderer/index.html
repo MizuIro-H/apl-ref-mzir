@@ -16,9 +16,9 @@
     <div id="room-sidebar" class="bg-gray-200 dark:bg-gray-800 text-gray-800 dark:text-gray-200 flex flex-col">
       <div class="sidebar-section flex-1 min-h-0 flex flex-col">
         <h3 class="sidebar-title flex-none flex items-center">
-          Players
+          <span data-i18n="sidebar.players">Players</span>
           <button id="invite-player-btn" class="leading-none py-0.5 px-3 ml-2 rounded bg-blue-500 text-white border-none cursor-pointer hover:bg-blue-600">+</button>
-          <button id="toggle-lock-btn" class="leading-none py-0.5 px-2 ml-2 rounded bg-blue-500 text-white border-none cursor-pointer hover:bg-blue-600">Unlocked</button>
+          <button id="toggle-lock-btn" class="leading-none py-0.5 px-2 ml-2 rounded bg-blue-500 text-white border-none cursor-pointer hover:bg-blue-600" data-i18n="sidebar.unlocked">Unlocked</button>
         </h3>
         <div class="player-list flex-1 min-h-0 overflow-y-auto overflow-x-hidden scrollbar-hover pr-0.5" id="player-list">
         </div>
@@ -27,34 +27,26 @@
       <div class="sidebar-section flex-none">
         <div class="flex flex-col gap-2.5 mb-3">
             <div>
-                <label for="timer-reason-input" class="text-md text-gray-900 dark:text-gray-200 block mb-1">Timer</label>
+                <label for="timer-reason-input" class="text-md text-gray-900 dark:text-gray-200 block mb-1" data-i18n="sidebar.timer">Timer</label>
                 <div class="flex items-center gap-1 mb-1.5">
-                    <input id="timer-reason-input" type="text" placeholder="Reason (optional)" class="flex-1 min-w-0 text-xs px-2 py-1 rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-800 dark:text-gray-100" />
-                    <button id="timer-reason-clear" type="button" title="Clear reason" class="hidden px-1.5 py-1 text-xs rounded bg-gray-300 hover:bg-gray-400 dark:bg-gray-700 dark:hover:bg-gray-600 text-gray-700 dark:text-gray-200 cursor-pointer leading-none">×</button>
+                    <input id="timer-reason-input" type="text" placeholder="Reason (optional)" data-i18n-placeholder="sidebar.reasonPlaceholder" class="flex-1 min-w-0 text-xs px-2 py-1 rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-800 dark:text-gray-100" />
+                    <button id="timer-reason-clear" type="button" title="Clear reason" data-i18n-title="sidebar.clearReasonTitle" class="hidden px-1.5 py-1 text-xs rounded bg-gray-300 hover:bg-gray-400 dark:bg-gray-700 dark:hover:bg-gray-600 text-gray-700 dark:text-gray-200 cursor-pointer leading-none">×</button>
                 </div>
-                <div id="timer-reason-presets" class="grid grid-cols-2 gap-1 mb-1.5">
-                    <button type="button" data-timer-reason="Red Ban" class="timer-preset-btn timer-preset-red">Red Ban</button>
-                    <button type="button" data-timer-reason="Blue Ban" class="timer-preset-btn timer-preset-blue">Blue Ban</button>
-                    <button type="button" data-timer-reason="Red Pick" class="timer-preset-btn timer-preset-red">Red Pick</button>
-                    <button type="button" data-timer-reason="Blue Pick" class="timer-preset-btn timer-preset-blue">Blue Pick</button>
-                    <button type="button" data-timer-reason="Red Timeout" class="timer-preset-btn timer-preset-red">Red Timeout</button>
-                    <button type="button" data-timer-reason="Blue Timeout" class="timer-preset-btn timer-preset-blue">Blue Timeout</button>
-                    <button type="button" data-timer-reason="Ready Phase" class="timer-preset-btn col-span-2">Ready Phase</button>
-                </div>
+                <div id="timer-reason-presets" class="grid grid-cols-2 gap-1 mb-1.5"></div>
                 <div class="grid grid-cols-5">
                     <button id="timer-120" class="rounded-l border-r-2 border-sky-500 dark:border-blue-600 bg-sky-400 hover:bg-sky-500 dark:bg-blue-800 dark:hover:bg-blue-900 text-white py-1.5 text-sm">120s</button>
                     <button id="timer-90" class="border-r-2 border-sky-500 dark:border-blue-600 bg-sky-400 hover:bg-sky-500 dark:bg-blue-800 dark:hover:bg-blue-900 text-white py-1.5 text-sm">90s</button>
                     <button id="timer-60" class="border-r-2 border-sky-500 dark:border-blue-600 bg-sky-400 hover:bg-sky-500 dark:bg-blue-800 dark:hover:bg-blue-900 text-white py-1.5 text-sm">60s</button>
-                    <button id="stop-countdown-btn" class="col-span-2 rounded-r bg-sky-600 hover:bg-sky-700 dark:bg-blue-400 dark:hover:bg-blue-600 text-white py-1 text-sm">Cancel Timer</button>
+                    <button id="stop-countdown-btn" class="col-span-2 rounded-r bg-sky-600 hover:bg-sky-700 dark:bg-blue-400 dark:hover:bg-blue-600 text-white py-1 text-sm" data-i18n="sidebar.cancelTimer">Cancel Timer</button>
                 </div>
             </div>
             <div>
-                <label class="text-md text-gray-900 dark:text-gray-200 block mb-1">Start</label>
+                <label class="text-md text-gray-900 dark:text-gray-200 block mb-1" data-i18n="sidebar.start">Start</label>
                 <div class="grid grid-cols-5">
                     <button id="start-10" class="rounded-l border-r-2 border-sky-500 dark:border-blue-600 bg-sky-400 hover:bg-sky-500 dark:bg-blue-800 dark:hover:bg-blue-900 text-white py-1.5 text-sm">10s</button>
                     <button id="start-5" class="border-r-2 border-sky-500 dark:border-blue-600 bg-sky-400 hover:bg-sky-500 dark:bg-blue-800 dark:hover:bg-blue-900 text-white py-1.5 text-sm">5s</button>
-                    <button id="start-0" class="border-r-2 border-sky-500 dark:border-blue-600 bg-sky-400 hover:bg-sky-500 dark:bg-blue-800 dark:hover:bg-blue-900 text-white py-1.5 text-sm">Now</button>
-                    <button id="abort-match-btn" class="col-span-2 rounded-r bg-rose-500 hover:bg-rose-600 dark:bg-rose-600 dark:hover:bg-rose-700 text-white py-1 text-sm">Cancel Start</button>
+                    <button id="start-0" class="border-r-2 border-sky-500 dark:border-blue-600 bg-sky-400 hover:bg-sky-500 dark:bg-blue-800 dark:hover:bg-blue-900 text-white py-1.5 text-sm" data-i18n="sidebar.startNow">Now</button>
+                    <button id="abort-match-btn" class="col-span-2 rounded-r bg-rose-500 hover:bg-rose-600 dark:bg-rose-600 dark:hover:bg-rose-700 text-white py-1 text-sm" data-i18n="sidebar.cancelStart">Cancel Start</button>
                 </div>
             </div>
         </div>
@@ -65,44 +57,20 @@
     <div id="room-rightbar" class="fixed top-14 right-0 w-[var(--rightbar-width)] h-[calc(100vh-56px)] grid grid-rows-[5fr_5fr_2fr] transition-[grid-template-rows] duration-300 bg-gray-200 dark:bg-gray-800 text-gray-800 dark:text-gray-200 border-l border-gray-200">
       <div class="sidebar-section min-h-0 overflow-y-auto scrollbar-hover">
         <h3 class="sidebar-title flex items-center">
-          Map Queue
+          <span data-i18n="right.mapQueue">Map Queue</span>
           <button id="add-playlist-btn" class="leading-none py-0.5 px-3 ml-2 rounded bg-blue-500 text-white border-none cursor-pointer hover:bg-blue-600">+</button>
         </h3>
         <div class="flex flex-wrap items-center gap-1 mb-2">
           <div id="mod-presets-bar" class="contents"></div>
-          <button id="toggle-custom-preset-btn" type="button" title="Save custom mod preset" class="mod-preset-add-btn">+ Preset</button>
-        </div>
-        <div id="custom-preset-form" class="hidden mb-3 p-2.5 rounded bg-gray-100 dark:bg-gray-700/80 border border-gray-300 dark:border-gray-600 text-xs space-y-2">
-          <div class="font-semibold text-gray-700 dark:text-gray-200">New Mod Preset</div>
-          <input id="custom-preset-name" type="text" placeholder="Label (e.g. DT1.2, TB)" class="w-full border border-gray-300 dark:border-gray-600 rounded px-2 py-1 bg-white dark:bg-gray-800 text-gray-800 dark:text-gray-100" />
-          <input id="custom-preset-required" type="text" placeholder="Required Mods (e.g. NF DT[1.2])" class="w-full border border-gray-300 dark:border-gray-600 rounded px-2 py-1 bg-white dark:bg-gray-800 text-gray-800 dark:text-gray-100" />
-          <input id="custom-preset-allowed" type="text" placeholder="Allowed Mods (e.g. FM or HD HR EZ)" class="w-full border border-gray-300 dark:border-gray-600 rounded px-2 py-1 bg-white dark:bg-gray-800 text-gray-800 dark:text-gray-100" />
-          <div class="flex items-center justify-between gap-2">
-            <label class="flex items-center gap-1.5 text-gray-700 dark:text-gray-300">
-              <input id="custom-preset-freestyle" type="checkbox" class="rounded" />
-              Freestyle
-            </label>
-            <div class="flex gap-1.5">
-              <button id="custom-preset-cancel" type="button" class="px-2 py-1 rounded bg-gray-300 dark:bg-gray-600 hover:bg-gray-400 dark:hover:bg-gray-500 text-gray-800 dark:text-gray-100 cursor-pointer">Cancel</button>
-              <button id="custom-preset-save" type="button" class="px-2 py-1 rounded bg-blue-600 hover:bg-blue-700 text-white cursor-pointer">Save</button>
-            </div>
-          </div>
-          <div class="flex items-center justify-between gap-1.5 pt-2 border-t border-gray-300 dark:border-gray-600">
-            <div class="flex gap-1.5">
-              <button id="custom-preset-import" type="button" title="Import mod presets from a JSON file" class="px-2 py-1 rounded bg-gray-300 dark:bg-gray-600 hover:bg-gray-400 dark:hover:bg-gray-500 text-gray-800 dark:text-gray-100 cursor-pointer">Import JSON</button>
-              <button id="custom-preset-export" type="button" title="Export current mod presets to a JSON file" class="px-2 py-1 rounded bg-gray-300 dark:bg-gray-600 hover:bg-gray-400 dark:hover:bg-gray-500 text-gray-800 dark:text-gray-100 cursor-pointer">Export JSON</button>
-              <input id="custom-preset-import-file" type="file" accept=".json,application/json" class="hidden" />
-            </div>
-            <button id="custom-preset-reset" type="button" title="Reset to default presets (NM, HD, HR, DT, FM)" class="px-2 py-1 rounded bg-amber-500/20 hover:bg-amber-500/30 text-amber-800 dark:text-amber-300 cursor-pointer">Reset</button>
-          </div>
+          <button id="manage-mod-presets-btn" type="button" title="Manage Mod Presets in App Settings" data-i18n="right.managePresets" data-i18n-title="right.managePresetsTitle" class="mod-preset-add-btn">⚙ Manage</button>
         </div>
         <div id="playlist-items" class="playlist-items"></div>
       </div>
       <div class="p-4 min-h-0 overflow-y-auto scrollbar-hover border-t border-gray-300 dark:border-gray-700">
-        <h3 class="sidebar-title">Mod Settings</h3>
-        <div id="mod-settings-empty" class="text-xs text-gray-500 dark:text-gray-400 italic">No custom mod settings</div>
+        <h3 class="sidebar-title" data-i18n="right.modSettings">Mod Settings</h3>
+        <div id="mod-settings-empty" class="text-xs text-gray-500 dark:text-gray-400 italic" data-i18n="right.noModSettings">No custom mod settings</div>
         <div class="hidden bg-gray-100 dark:bg-gray-700 p-2.5 rounded text-sm mb-2" id="req-verbose-mods">
-          <div class="mods-user font-semibold text-gray-900 dark:text-gray-50 mb-2">Current Map</div>
+          <div class="mods-user font-semibold text-gray-900 dark:text-gray-50 mb-2" data-i18n="right.currentMap">Current Map</div>
           <div class="mods-list flex flex-col gap-1.5"></div>
         </div>
         <div class="" id="mods-verbose-container">
@@ -110,17 +78,17 @@
       </div>
       <div class="flex flex-col min-h-0 border-t border-gray-300 dark:border-gray-700">
           <div class="flex items-center justify-between px-4 py-2.5 flex-none border-b border-gray-300/60 dark:border-gray-700">
-            <h3 class="sidebar-title !mb-0">Events</h3>
-            <button id="expand-events" type="button" aria-expanded="false" class="text-xs px-2 py-0.5 rounded bg-black/10 hover:bg-black/20 dark:bg-white/10 dark:hover:bg-white/20 cursor-pointer">Expand</button>
+            <h3 class="sidebar-title !mb-0" data-i18n="right.events">Events</h3>
+            <button id="expand-events" type="button" aria-expanded="false" class="text-xs px-2 py-0.5 rounded bg-black/10 hover:bg-black/20 dark:bg-white/10 dark:hover:bg-white/20 cursor-pointer" data-i18n="right.expand">Expand</button>
           </div>
           <div class="event-log flex-1 min-h-0 overflow-y-auto scrollbar-hover" id="event-log">
-            <div class="event-placeholder">No events yet…</div>
+            <div class="event-placeholder" data-i18n="right.noEvents">No events yet…</div>
           </div>
       </div>
       <div id="debug-menu" class="bg-white dark:bg-gray-800 rounded-lg shadow p-5 mb-4">
-        <h2 class="text-lg font-medium mb-3">Debug</h2>
+        <h2 class="text-lg font-medium mb-3" data-i18n="right.debug">Debug</h2>
         <div class="action-row">
-          <button id="ping-btn" class="bg-gray-200 dark:bg-gray-700 hover:bg-gray-300 dark:hover:bg-gray-600 px-4 py-2 rounded text-sm text-gray-800 dark:text-gray-100">Send Ping</button>
+          <button id="ping-btn" class="bg-gray-200 dark:bg-gray-700 hover:bg-gray-300 dark:hover:bg-gray-600 px-4 py-2 rounded text-sm text-gray-800 dark:text-gray-100" data-i18n="right.sendPing">Send Ping</button>
           <span class="result-msg" id="ping-result"></span>
         </div>
       </div>
@@ -130,77 +98,78 @@
     <div id="toast" class="hidden fixed top-10 left-4 px-4 py-2 rounded shadow-lg bg-gray-800 text-white"></div>
     <div id="navbar" class="bg-pink-600">
       <h5 id="room-name" class="text-base font-normal whitespace-nowrap max-w-[240px] truncate shrink-0 m-0">apl!ref</h5>
-      <div id="room-badge" class="room-badge cursor-pointer shrink-0 bg-pink-800 hover:bg-pink-900">
+      <div id="room-badge" class="room-badge cursor-pointer shrink-0 bg-pink-800 hover:bg-pink-900" data-i18n="nav.copyRoomLink">
         Copy Room link
       </div>
-      <div id="add-referee" class="text-white bg-green-600 hover:bg-green-700 rounded px-3 py-1 text-sm cursor-pointer border-0 h-8 whitespace-nowrap shrink-0 flex items-center">Referees</div>
+      <div id="add-referee" class="text-white bg-green-600 hover:bg-green-700 rounded px-3 py-1 text-sm cursor-pointer border-0 h-8 whitespace-nowrap shrink-0 flex items-center" data-i18n="nav.referees">Referees</div>
       <div id="tabs" class="flex flex-1 min-w-0 self-stretch overflow-x-auto scrollbar-hover"></div>
       <div id="navbar-room-controls" class="shrink-0">
-        <button id="dock-room-btn" type="button" class="hidden text-white bg-indigo-600 hover:bg-indigo-700 rounded px-3 py-1 text-sm cursor-pointer border-0 h-8 whitespace-nowrap flex items-center" title="Merge back to main window">↙ Dock</button>
-        <button id="settings-trigger" class="text-white bg-black/15 hover:bg-black/25 rounded px-3 py-1 text-sm cursor-pointer border-0 h-8 whitespace-nowrap flex items-center">⚙ Settings</button>
-        <button id="close-room-btn" class="text-white bg-red-700 hover:bg-red-800 rounded px-3 py-1 text-sm cursor-pointer border-0 h-8 whitespace-nowrap flex items-center">Close Room</button>
+        <button id="dock-room-btn" type="button" class="hidden text-white bg-indigo-600 hover:bg-indigo-700 rounded px-3 py-1 text-sm cursor-pointer border-0 h-8 whitespace-nowrap flex items-center" title="Merge back to main window" data-i18n="nav.dock" data-i18n-title="nav.dockTitle">↙ Dock</button>
+        <button id="settings-trigger" class="text-white bg-black/15 hover:bg-black/25 rounded px-3 py-1 text-sm cursor-pointer border-0 h-8 whitespace-nowrap flex items-center" data-i18n="nav.roomSettings">⚙ Room Settings</button>
+        <button id="close-room-btn" class="text-white bg-red-700 hover:bg-red-800 rounded px-3 py-1 text-sm cursor-pointer border-0 h-8 whitespace-nowrap flex items-center" data-i18n="nav.closeRoom">Close Room</button>
       </div>
-      <button id="refresh-room-btn" type="button" title="Reconnect and sync all rooms. Shift + click to reload all profiles." class="text-white bg-black/15 hover:bg-black/25 rounded px-3 py-1 text-sm cursor-pointer border-0 h-8 whitespace-nowrap shrink-0 flex items-center">↻ Refresh</button>
-          <div id="home-button" class="flex items-center justify-center shrink-0 h-full w-15 cursor-pointer select-none bg-black/15 hover:bg-black/25 text-sm tab-item tab-label break-normal text-center">Home</div>
-          <div id="refresh-room-list" class="hidden flex items-center shrink-0 h-full w-20 cursor-pointer select-none bg-black/15 hover:bg-black/25 text-sm tab-item tab-label break-normal text-center">Refresh Room List</div>
-      <button id="sound-toggle" type="button" title="Toggle notification sound" class="text-white bg-black/15 hover:bg-black/25 rounded px-2.5 py-1 text-sm cursor-pointer border-0 h-8 whitespace-nowrap shrink-0 flex items-center">🔔</button>
+      <button id="refresh-room-btn" type="button" title="Reconnect and sync all rooms. Shift + click to reload all profiles." class="text-white bg-black/15 hover:bg-black/25 rounded px-3 py-1 text-sm cursor-pointer border-0 h-8 whitespace-nowrap shrink-0 flex items-center" data-i18n="nav.refresh">↻ Refresh</button>
+          <div id="home-button" class="flex items-center justify-center shrink-0 h-full w-15 cursor-pointer select-none bg-black/15 hover:bg-black/25 text-sm tab-item tab-label break-normal text-center" data-i18n="nav.home">Home</div>
+          <div id="refresh-room-list" class="hidden flex items-center shrink-0 h-full w-20 cursor-pointer select-none bg-black/15 hover:bg-black/25 text-sm tab-item tab-label break-normal text-center" data-i18n="nav.refreshRoomList">Refresh Room List</div>
+      <button id="app-settings-btn" type="button" title="App Settings" data-i18n-title="nav.appSettingsTitle" class="text-white bg-black/15 hover:bg-black/25 rounded px-2.5 py-1 text-sm cursor-pointer border-0 h-8 whitespace-nowrap shrink-0 flex items-center">⚙</button>
+      <button id="sound-toggle" type="button" title="Toggle notification sound" data-i18n-title="nav.soundTitle" class="text-white bg-black/15 hover:bg-black/25 rounded px-2.5 py-1 text-sm cursor-pointer border-0 h-8 whitespace-nowrap shrink-0 flex items-center">🔔</button>
       <button id="theme-toggle" class="text-white bg-black/15 hover:bg-black/25 rounded px-3 py-1 text-sm cursor-pointer border-0 h-8 whitespace-nowrap shrink-0 flex items-center">☀️</button>
 
       <div class="status-chip shrink-0">
         <div class="status-dot" id="status-dot"></div>
-        <span id="status-text">Connecting…</span>
+        <span id="status-text" data-i18n="nav.connecting">Connecting…</span>
       </div>
     <!-- Settings dropdown -->
     <div id="settings-dropdown" class="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700">
-      <div class="dropdown-title">Room Settings</div>
+      <div class="dropdown-title" data-i18n="roomSettings.title">Room Settings</div>
       <div class="px-4 py-2">
-        <label class="text-sm text-gray-600 dark:text-gray-400 block mb-1">Room Name</label>
+        <label class="text-sm text-gray-600 dark:text-gray-400 block mb-1" data-i18n="roomSettings.name">Room Name</label>
         <input id="settings-name" type="text" class="w-full border border-gray-300 dark:border-gray-600 rounded px-2 py-1 text-sm bg-gray-100 dark:bg-gray-700 text-gray-800 dark:text-gray-100" />
       </div>
       <div class="px-4 py-2">
-        <label class="text-sm text-gray-600 dark:text-gray-400 block mb-1">Room Password</label>
+        <label class="text-sm text-gray-600 dark:text-gray-400 block mb-1" data-i18n="roomSettings.password">Room Password</label>
         <input id="settings-password" type="text" class="w-full border border-gray-300 dark:border-gray-600 rounded px-2 py-1 text-sm bg-gray-100 dark:bg-gray-700 text-gray-800 dark:text-gray-100" />
       </div>
       <div class="px-4 py-2">
-        <label class="text-sm text-gray-600 dark:text-gray-400 block mb-1">Maximum Participants</label>
+        <label class="text-sm text-gray-600 dark:text-gray-400 block mb-1" data-i18n="roomSettings.maxParticipants">Maximum Participants</label>
         <div class="flex gap-2 items-center">
           <input id="settings-maximum-participants" type="number" min="2" max="16" placeholder="2-16" class="w-full border border-gray-300 dark:border-gray-600 rounded px-2 py-1 text-sm bg-gray-100 dark:bg-gray-700 text-gray-800 dark:text-gray-100" />
-          <button type="button" id="settings-unlimited" aria-pressed="false" class="bg-gray-400 hover:bg-gray-500 text-white px-3 py-1 rounded text-sm whitespace-nowrap">Unlimited</button>
+          <button type="button" id="settings-unlimited" aria-pressed="false" class="bg-gray-400 hover:bg-gray-500 text-white px-3 py-1 rounded text-sm whitespace-nowrap" data-i18n="roomSettings.unlimited">Unlimited</button>
         </div>
         <span class="text-xs text-red-500 hidden" id="settings-slots-error"></span>
       </div>
       <div class="px-4 py-2">
-        <label class="text-sm text-gray-600 dark:text-gray-400 block mb-1">Match Type</label>
+        <label class="text-sm text-gray-600 dark:text-gray-400 block mb-1" data-i18n="roomSettings.matchType">Match Type</label>
         <div class="flex gap-4">
           <label class="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
             <input type="radio" name="match_type" value="0" checked />
-            Head-To-Head
+            <span data-i18n="roomSettings.h2h">Head-To-Head</span>
           </label>
           <label class="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
             <input type="radio" name="match_type" value="1" />
-            Team Versus
+            <span data-i18n="roomSettings.teamVersus">Team Versus</span>
           </label>
         </div>
       </div>
       <div class="px-4 py-2">
-        <label class="text-sm text-gray-600 dark:text-gray-400 block mb-1">Queue Mode</label>
+        <label class="text-sm text-gray-600 dark:text-gray-400 block mb-1" data-i18n="roomSettings.queueMode">Queue Mode</label>
         <div class="flex gap-4">
           <label class="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
             <input type="radio" name="queue_mode" value="0" checked />
-            Host Only
+            <span data-i18n="roomSettings.hostOnly">Host Only</span>
           </label>
           <label class="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
             <input type="radio" name="queue_mode" value="1" />
-            All Players
+            <span data-i18n="roomSettings.allPlayers">All Players</span>
           </label>
           <label class="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
             <input type="radio" name="queue_mode" value="2" />
-            All Players (Round Robin)
+            <span data-i18n="roomSettings.roundRobin">All Players (Round Robin)</span>
           </label>
         </div>
       </div>
       <div class="dropdown-actions">
-        <button id="change-settings-btn" class="bg-pink-600 hover:bg-pink-700 text-white px-3 py-1 rounded text-sm">Apply</button>
+        <button id="change-settings-btn" class="bg-pink-600 hover:bg-pink-700 text-white px-3 py-1 rounded text-sm" data-i18n="roomSettings.apply">Apply</button>
         <span class="result-msg" id="change-settings-result"></span>
       </div>
     </div>
@@ -209,11 +178,11 @@
     <!-- Confirmation modal -->
     <div id="confirm-modal">
       <div class="modal-content bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700">
-        <h5 id="confirm-title" class="text-lg font-medium mb-2 text-gray-800 dark:text-gray-100">Are you sure?</h5>
+        <h5 id="confirm-title" class="text-lg font-medium mb-2 text-gray-800 dark:text-gray-100" data-i18n="modal.areYouSure">Are you sure?</h5>
         <p id="confirm-body" class="text-gray-600 dark:text-gray-400 mb-4"></p>
         <div class="modal-footer">
-          <button id="confirm-cancel" class="bg-gray-200 dark:bg-gray-700 hover:bg-gray-300 dark:hover:bg-gray-600 px-4 py-2 rounded text-sm text-gray-800 dark:text-gray-100">Cancel</button>
-          <button id="confirm-ok" class="bg-red-600 hover:bg-red-700 text-white px-4 py-2 rounded text-sm">Confirm</button>
+          <button id="confirm-cancel" class="bg-gray-200 dark:bg-gray-700 hover:bg-gray-300 dark:hover:bg-gray-600 px-4 py-2 rounded text-sm text-gray-800 dark:text-gray-100" data-i18n="modal.cancel">Cancel</button>
+          <button id="confirm-ok" class="bg-red-600 hover:bg-red-700 text-white px-4 py-2 rounded text-sm" data-i18n="modal.confirm">Confirm</button>
         </div>
       </div>
     </div>
@@ -222,38 +191,38 @@
     <div id="add-playlist-modal">
       <div class="modal-content bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700">
         <div class="mb-2">
-          <h5 class="text-lg font-medium text-gray-800 dark:text-gray-100">Add Playlist Item</h5>
+          <h5 class="text-lg font-medium text-gray-800 dark:text-gray-100" data-i18n="playlist.addTitle">Add Playlist Item</h5>
           <span class="result-msg text-sm" id="add-playlist-result"></span>
         </div>
         <div class="mb-3">
-          <label class="text-sm text-gray-600 dark:text-gray-400 block mb-1">Beatmap ID</label>
+          <label class="text-sm text-gray-600 dark:text-gray-400 block mb-1" data-i18n="playlist.beatmapId">Beatmap ID</label>
           <input id="popup-beatmap-id" type="number" class="w-full border border-gray-300 dark:border-gray-600 rounded px-2 py-1 bg-gray-100 dark:bg-gray-700 text-gray-800 dark:text-gray-100" />
         </div>
         <div class="mb-3">
-          <label class="text-sm text-gray-600 dark:text-gray-400 block mb-1">Ruleset ID (optional)</label>
+          <label class="text-sm text-gray-600 dark:text-gray-400 block mb-1" data-i18n="playlist.rulesetOptional">Ruleset ID (optional)</label>
           <input id="popup-ruleset-id" type="number" class="w-full border border-gray-300 dark:border-gray-600 rounded px-2 py-1 bg-gray-100 dark:bg-gray-700 text-gray-800 dark:text-gray-100" />
         </div>
         <div class="mb-2">
-          <label class="text-xs text-gray-500 dark:text-gray-400 block mb-1">Mod Presets</label>
+          <label class="text-xs text-gray-500 dark:text-gray-400 block mb-1" data-i18n="playlist.modPresets">Mod Presets</label>
           <div id="add-modal-presets" class="flex flex-wrap gap-1"></div>
         </div>
         <div class="mb-3">
-          <label class="text-sm text-gray-600 dark:text-gray-400 block mb-1">Required Mods (space-separated)</label>
+          <label class="text-sm text-gray-600 dark:text-gray-400 block mb-1" data-i18n="playlist.requiredMods">Required Mods (space-separated)</label>
           <input id="popup-required-mods" type="text" class="w-full border border-gray-300 dark:border-gray-600 rounded px-2 py-1 bg-gray-100 dark:bg-gray-700 text-gray-800 dark:text-gray-100" />
         </div>
         <div class="mb-3">
-          <label class="text-sm text-gray-600 dark:text-gray-400 block mb-1">Allowed Mods (space-separated)</label>
+          <label class="text-sm text-gray-600 dark:text-gray-400 block mb-1" data-i18n="playlist.allowedMods">Allowed Mods (space-separated)</label>
           <input id="popup-allowed-mods" type="text" class="w-full border border-gray-300 dark:border-gray-600 rounded px-2 py-1 bg-gray-100 dark:bg-gray-700 text-gray-800 dark:text-gray-100" />
         </div>
         <div class="mb-3">
           <label class="flex items-center gap-2 text-sm text-gray-600 dark:text-gray-400">
             <input id="popup-freestyle" type="checkbox" class="rounded" />
-            Freestyle
+            <span data-i18n="playlist.freestyle">Freestyle</span>
           </label>
         </div>
         <div class="modal-footer">
-          <button id="add-playlist-cancel" class="bg-gray-200 dark:bg-gray-700 hover:bg-gray-300 dark:hover:bg-gray-600 px-4 py-2 rounded text-sm text-gray-800 dark:text-gray-100">Cancel</button>
-          <button id="add-playlist-confirm" class="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded text-sm">Add</button>
+          <button id="add-playlist-cancel" class="bg-gray-200 dark:bg-gray-700 hover:bg-gray-300 dark:hover:bg-gray-600 px-4 py-2 rounded text-sm text-gray-800 dark:text-gray-100" data-i18n="modal.cancel">Cancel</button>
+          <button id="add-playlist-confirm" class="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded text-sm" data-i18n="modal.add">Add</button>
         </div>
       </div>
     </div>
@@ -263,40 +232,40 @@
       <div class="modal-content bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700">
         <div class="flex items-center justify-between mb-2">
           <div>
-            <h5 class="text-lg font-medium text-gray-800 dark:text-gray-100">Edit Playlist Item</h5>
+            <h5 class="text-lg font-medium text-gray-800 dark:text-gray-100" data-i18n="playlist.editTitle">Edit Playlist Item</h5>
             <span class="result-msg text-sm" id="edit-playlist-result"></span>
           </div>
-          <button id="edit-playlist-remove" class="text-sm bg-red-600 hover:bg-red-700 text-white px-3 py-1 rounded">Remove</button>
+          <button id="edit-playlist-remove" class="text-sm bg-red-600 hover:bg-red-700 text-white px-3 py-1 rounded" data-i18n="modal.remove">Remove</button>
         </div>
         <div class="mb-3">
-          <label class="text-sm text-gray-600 dark:text-gray-400 block mb-1">Beatmap ID</label>
+          <label class="text-sm text-gray-600 dark:text-gray-400 block mb-1" data-i18n="playlist.beatmapId">Beatmap ID</label>
           <input id="popup-edit-beatmap-id" type="number" class="w-full border border-gray-300 dark:border-gray-600 rounded px-2 py-1 bg-gray-100 dark:bg-gray-700 text-gray-800 dark:text-gray-100" />
         </div>
         <div class="mb-3">
-          <label class="text-sm text-gray-600 dark:text-gray-400 block mb-1">Ruleset ID (optional)</label>
+          <label class="text-sm text-gray-600 dark:text-gray-400 block mb-1" data-i18n="playlist.rulesetOptional">Ruleset ID (optional)</label>
           <input id="popup-edit-ruleset-id" type="number" class="w-full border border-gray-300 dark:border-gray-600 rounded px-2 py-1 bg-gray-100 dark:bg-gray-700 text-gray-800 dark:text-gray-100" />
         </div>
         <div class="mb-2">
-          <label class="text-xs text-gray-500 dark:text-gray-400 block mb-1">Mod Presets</label>
+          <label class="text-xs text-gray-500 dark:text-gray-400 block mb-1" data-i18n="playlist.modPresets">Mod Presets</label>
           <div id="edit-modal-presets" class="flex flex-wrap gap-1"></div>
         </div>
         <div class="mb-3">
-          <label class="text-sm text-gray-600 dark:text-gray-400 block mb-1">Required Mods (space-separated)</label>
+          <label class="text-sm text-gray-600 dark:text-gray-400 block mb-1" data-i18n="playlist.requiredMods">Required Mods (space-separated)</label>
           <input id="popup-edit-required-mods" type="text" class="w-full border border-gray-300 dark:border-gray-600 rounded px-2 py-1 bg-gray-100 dark:bg-gray-700 text-gray-800 dark:text-gray-100" />
         </div>
         <div class="mb-3">
-          <label class="text-sm text-gray-600 dark:text-gray-400 block mb-1">Allowed Mods (space-separated)</label>
+          <label class="text-sm text-gray-600 dark:text-gray-400 block mb-1" data-i18n="playlist.allowedMods">Allowed Mods (space-separated)</label>
           <input id="popup-edit-allowed-mods" type="text" class="w-full border border-gray-300 dark:border-gray-600 rounded px-2 py-1 bg-gray-100 dark:bg-gray-700 text-gray-800 dark:text-gray-100" />
         </div>
         <div class="mb-3">
           <label class="flex items-center gap-2 text-sm text-gray-600 dark:text-gray-400">
             <input id="popup-edit-freestyle" type="checkbox" class="rounded" />
-            Freestyle
+            <span data-i18n="playlist.freestyle">Freestyle</span>
           </label>
         </div>
         <div class="modal-footer">
-          <button id="edit-playlist-cancel" class="bg-gray-200 dark:bg-gray-700 hover:bg-gray-300 dark:hover:bg-gray-600 px-4 py-2 rounded text-sm text-gray-800 dark:text-gray-100">Cancel</button>
-          <button id="edit-playlist-confirm" class="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded text-sm">Save</button>
+          <button id="edit-playlist-cancel" class="bg-gray-200 dark:bg-gray-700 hover:bg-gray-300 dark:hover:bg-gray-600 px-4 py-2 rounded text-sm text-gray-800 dark:text-gray-100" data-i18n="modal.cancel">Cancel</button>
+          <button id="edit-playlist-confirm" class="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded text-sm" data-i18n="modal.save">Save</button>
         </div>
       </div>
     </div>
@@ -304,18 +273,18 @@
     <!-- Invite Player modal -->
     <div id="invite-player-modal">
       <div class="modal-content bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700">
-        <h5 class="text-lg font-medium mb-2 text-gray-800 dark:text-gray-100">Invite Player <span class="result-msg" id="invite-player-result"></span></h5>
+        <h5 class="text-lg font-medium mb-2 text-gray-800 dark:text-gray-100"><span data-i18n="invite.playerTitle">Invite Player</span> <span class="result-msg" id="invite-player-result"></span></h5>
         <div class="mb-3">
-          <label class="text-sm text-gray-600 dark:text-gray-400 block mb-1">Username (optional)</label>
+          <label class="text-sm text-gray-600 dark:text-gray-400 block mb-1" data-i18n="invite.usernameOptional">Username (optional)</label>
           <input id="popup-invite-username" type="text" class="w-full border border-gray-300 dark:border-gray-600 rounded px-2 py-1 bg-gray-100 dark:bg-gray-700 text-gray-800 dark:text-gray-100" placeholder="" />
         </div>
         <div class="mb-3">
-          <label class="text-sm text-gray-600 dark:text-gray-400 block mb-1">User ID (optional)</label>
+          <label class="text-sm text-gray-600 dark:text-gray-400 block mb-1" data-i18n="invite.userIdOptional">User ID (optional)</label>
           <input id="popup-invite-userid" type="number" class="w-full border border-gray-300 dark:border-gray-600 rounded px-2 py-1 bg-gray-100 dark:bg-gray-700 text-gray-800 dark:text-gray-100" placeholder="" />
         </div>
         <div class="modal-footer">
-          <button id="invite-player-cancel" class="bg-gray-200 dark:bg-gray-700 hover:bg-gray-300 dark:hover:bg-gray-600 px-4 py-2 rounded text-sm text-gray-800 dark:text-gray-100">Cancel</button>
-          <button id="invite-player-confirm" class="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded text-sm">Invite</button>
+          <button id="invite-player-cancel" class="bg-gray-200 dark:bg-gray-700 hover:bg-gray-300 dark:hover:bg-gray-600 px-4 py-2 rounded text-sm text-gray-800 dark:text-gray-100" data-i18n="modal.cancel">Cancel</button>
+          <button id="invite-player-confirm" class="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded text-sm" data-i18n="modal.invite">Invite</button>
         </div>
       </div>
     </div>
@@ -323,24 +292,182 @@
     <!-- Referees Management Modal -->
     <div id="invite-ref-modal">
       <div class="modal-content bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700">
-        <h5 class="text-lg font-medium mb-2 text-gray-800 dark:text-gray-100">Referees <span class="result-msg" id="invite-ref-result"></span></h5>
+        <h5 class="text-lg font-medium mb-2 text-gray-800 dark:text-gray-100"><span data-i18n="referees.title">Referees</span> <span class="result-msg" id="invite-ref-result"></span></h5>
         <div class="mb-3">
-          <label class="text-xs uppercase tracking-wider text-gray-500 dark:text-gray-400 block mb-1">Current Referees</label>
+          <label class="text-xs uppercase tracking-wider text-gray-500 dark:text-gray-400 block mb-1" data-i18n="referees.current">Current Referees</label>
           <div id="referee-list" class="max-h-40 overflow-y-auto scrollbar-hover space-y-1 p-2 rounded bg-gray-100 dark:bg-gray-700/60 text-sm"></div>
         </div>
         <hr class="section-divider border-gray-200 dark:border-gray-700" />
-        <div class="text-xs uppercase tracking-wider text-gray-500 dark:text-gray-400 mb-2">Add Referee</div>
+        <div class="text-xs uppercase tracking-wider text-gray-500 dark:text-gray-400 mb-2" data-i18n="referees.addSection">Add Referee</div>
         <div class="mb-3">
-          <label class="text-sm text-gray-600 dark:text-gray-400 block mb-1">Username (optional)</label>
+          <label class="text-sm text-gray-600 dark:text-gray-400 block mb-1" data-i18n="invite.usernameOptional">Username (optional)</label>
           <input id="ref-invite-username" type="text" class="w-full border border-gray-300 dark:border-gray-600 rounded px-2 py-1 bg-gray-100 dark:bg-gray-700 text-gray-800 dark:text-gray-100" placeholder="" />
         </div>
         <div class="mb-3">
-          <label class="text-sm text-gray-600 dark:text-gray-400 block mb-1">User ID (optional)</label>
+          <label class="text-sm text-gray-600 dark:text-gray-400 block mb-1" data-i18n="invite.userIdOptional">User ID (optional)</label>
           <input id="ref-invite-userid" type="number" class="w-full border border-gray-300 dark:border-gray-600 rounded px-2 py-1 bg-gray-100 dark:bg-gray-700 text-gray-800 dark:text-gray-100" placeholder="" />
         </div>
         <div class="modal-footer">
-          <button id="invite-ref-cancel" class="bg-gray-200 dark:bg-gray-700 hover:bg-gray-300 dark:hover:bg-gray-600 px-4 py-2 rounded text-sm text-gray-800 dark:text-gray-100">Close</button>
-          <button id="invite-ref-confirm" class="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded text-sm">Add</button>
+          <button id="invite-ref-cancel" class="bg-gray-200 dark:bg-gray-700 hover:bg-gray-300 dark:hover:bg-gray-600 px-4 py-2 rounded text-sm text-gray-800 dark:text-gray-100" data-i18n="modal.close">Close</button>
+          <button id="invite-ref-confirm" class="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded text-sm" data-i18n="modal.add">Add</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- App Settings Modal -->
+    <div id="app-settings-modal">
+      <div class="modal-content bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 flex flex-col max-h-[85vh]">
+        <div class="flex items-center justify-between pb-3 border-b border-gray-200 dark:border-gray-700 flex-none">
+          <h5 class="text-lg font-medium text-gray-800 dark:text-gray-100" data-i18n="settings.title">App Settings</h5>
+          <button id="app-settings-close-x" type="button" class="px-2 py-0.5 rounded text-gray-500 hover:text-gray-800 dark:text-gray-400 dark:hover:text-gray-100 cursor-pointer text-base leading-none">×</button>
+        </div>
+        <div id="app-settings-tabs" class="flex gap-1.5 pt-3 pb-2 border-b border-gray-200 dark:border-gray-700 flex-none overflow-x-auto">
+          <button type="button" data-settings-tab="chat" class="app-settings-tab app-settings-tab-active" data-i18n="settings.tabChat">General / Chat</button>
+          <button type="button" data-settings-tab="timer" class="app-settings-tab" data-i18n="settings.tabTimer">Timer</button>
+          <button type="button" data-settings-tab="mod-presets" class="app-settings-tab" data-i18n="settings.tabModPresets">Mod Presets</button>
+          <button type="button" data-settings-tab="room-defaults" class="app-settings-tab" data-i18n="settings.tabRoomDefaults">Room Defaults</button>
+        </div>
+
+        <div class="flex-1 min-h-0 overflow-y-auto scrollbar-hover py-4 space-y-4 text-sm">
+          <!-- Tab: General / Chat -->
+          <div id="settings-panel-chat" class="settings-panel space-y-3">
+            <div class="flex items-center justify-between gap-3">
+              <label for="setting-language" class="text-gray-800 dark:text-gray-100 font-medium" data-i18n="settings.language">Language</label>
+              <select id="setting-language" class="border border-gray-300 dark:border-gray-600 rounded px-2.5 py-1 text-sm bg-gray-100 dark:bg-gray-700 text-gray-800 dark:text-gray-100">
+                <option value="en">English</option>
+                <option value="zh-CN" data-i18n="settings.languageZhCn">简体中文 (Experimental)</option>
+              </select>
+            </div>
+            <label class="flex items-center gap-2.5 cursor-pointer text-gray-800 dark:text-gray-100">
+              <input id="setting-chat-timestamps" type="checkbox" class="rounded" checked />
+              <span data-i18n="settings.showTimestamps">Show timestamps in chat</span>
+            </label>
+            <label class="flex items-center gap-2.5 cursor-pointer text-gray-800 dark:text-gray-100">
+              <input id="setting-chat-utc" type="checkbox" class="rounded" />
+              <span data-i18n="settings.useUtc">Use UTC+0 time (instead of local time)</span>
+            </label>
+          </div>
+
+          <!-- Tab: Timer -->
+          <div id="settings-panel-timer" class="settings-panel hidden space-y-4">
+            <div class="space-y-2">
+              <div class="font-medium text-gray-800 dark:text-gray-100" data-i18n="settings.timerMode">Timer Mode</div>
+              <label class="flex items-start gap-2.5 p-2.5 rounded border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-700/40 cursor-pointer">
+                <input type="radio" name="setting_timer_mode" value="legacy" class="mt-1" checked />
+                <div>
+                  <div class="font-medium text-gray-800 dark:text-gray-100" data-i18n="settings.timerLegacyTitle">Legacy Chat Timer</div>
+                  <div class="text-xs text-gray-600 dark:text-gray-400" data-i18n="settings.timerLegacyDesc">Posts countdown updates in room chat. Recommended for lazer release.</div>
+                </div>
+              </label>
+              <label class="flex items-start gap-2.5 p-2.5 rounded border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-700/40 cursor-pointer">
+                <input type="radio" name="setting_timer_mode" value="native" class="mt-1" />
+                <div>
+                  <div class="font-medium text-gray-800 dark:text-gray-100" data-i18n="settings.timerNativeTitle">Native Server Timer</div>
+                  <div class="text-xs text-gray-600 dark:text-gray-400" data-i18n="settings.timerNativeDesc">Uses SignalR StartTimer / StopTimer banner without chat spam. Not supported on current lazer release (requires tachyon ≥ 2026.1204.0).</div>
+                </div>
+              </label>
+            </div>
+
+            <label class="flex items-center gap-2.5 cursor-pointer text-gray-800 dark:text-gray-100">
+              <input id="setting-timer-autocancel" type="checkbox" class="rounded" checked />
+              <span data-i18n="settings.timerAutoCancel">Auto-cancel timer when starting match</span>
+            </label>
+
+            <div class="space-y-2 pt-2 border-t border-gray-200 dark:border-gray-700">
+              <div class="flex items-center justify-between">
+                <span class="font-medium text-gray-800 dark:text-gray-100" data-i18n="settings.reasonPresets">Reason Presets</span>
+                <button id="setting-timer-presets-reset" type="button" class="text-xs px-2 py-1 rounded bg-amber-500/20 hover:bg-amber-500/30 text-amber-800 dark:text-amber-300 cursor-pointer" data-i18n="settings.resetDefaults">Reset Defaults</button>
+              </div>
+              <div id="setting-timer-presets-list" class="space-y-1.5"></div>
+              <div class="flex items-center gap-1.5 pt-1">
+                <input id="setting-timer-preset-label" type="text" placeholder="New reason label (e.g. Warmup)" data-i18n-placeholder="settings.newReasonPlaceholder" class="flex-1 min-w-0 text-xs px-2 py-1.5 rounded border border-gray-300 dark:border-gray-600 bg-gray-100 dark:bg-gray-700 text-gray-800 dark:text-gray-100" />
+                <select id="setting-timer-preset-color" class="text-xs px-2 py-1.5 rounded border border-gray-300 dark:border-gray-600 bg-gray-100 dark:bg-gray-700 text-gray-800 dark:text-gray-100">
+                  <option value="neutral" data-i18n="settings.colorNeutral">Neutral</option>
+                  <option value="red" data-i18n="settings.colorRed">Red</option>
+                  <option value="blue" data-i18n="settings.colorBlue">Blue</option>
+                </select>
+                <button id="setting-timer-preset-add" type="button" class="text-xs px-3 py-1.5 rounded bg-blue-600 hover:bg-blue-700 text-white cursor-pointer shrink-0" data-i18n="modal.add">Add</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Tab: Mod Presets -->
+          <div id="settings-panel-mod-presets" class="settings-panel hidden space-y-3">
+            <div class="flex items-center justify-between">
+              <span class="font-medium text-gray-800 dark:text-gray-100" data-i18n="settings.savedModPresets">Saved Mod Presets</span>
+              <button id="custom-preset-reset" type="button" title="Reset to default presets (NM, HD, HR, DT, FM)" class="text-xs px-2 py-1 rounded bg-amber-500/20 hover:bg-amber-500/30 text-amber-800 dark:text-amber-300 cursor-pointer" data-i18n="settings.resetDefaults">Reset Defaults</button>
+            </div>
+            <div id="setting-mod-presets-list" class="space-y-1.5 max-h-44 overflow-y-auto scrollbar-hover"></div>
+            <div class="p-3 rounded bg-gray-100 dark:bg-gray-700/60 border border-gray-200 dark:border-gray-600 space-y-2 text-xs">
+              <div class="font-semibold text-gray-700 dark:text-gray-200" data-i18n="settings.addModPreset">Add Mod Preset</div>
+              <input id="custom-preset-name" type="text" placeholder="Label (e.g. DT1.2, TB)" data-i18n-placeholder="settings.modNamePlaceholder" class="w-full border border-gray-300 dark:border-gray-600 rounded px-2 py-1.5 bg-white dark:bg-gray-800 text-gray-800 dark:text-gray-100" />
+              <input id="custom-preset-required" type="text" placeholder="Required Mods (e.g. NF DT[1.2])" data-i18n-placeholder="settings.modRequiredPlaceholder" class="w-full border border-gray-300 dark:border-gray-600 rounded px-2 py-1.5 bg-white dark:bg-gray-800 text-gray-800 dark:text-gray-100" />
+              <input id="custom-preset-allowed" type="text" placeholder="Allowed Mods (e.g. FM or HD HR EZ)" data-i18n-placeholder="settings.modAllowedPlaceholder" class="w-full border border-gray-300 dark:border-gray-600 rounded px-2 py-1.5 bg-white dark:bg-gray-800 text-gray-800 dark:text-gray-100" />
+              <div class="flex items-center justify-between gap-2">
+                <label class="flex items-center gap-1.5 text-gray-700 dark:text-gray-300 cursor-pointer">
+                  <input id="custom-preset-freestyle" type="checkbox" class="rounded" />
+                  <span data-i18n="playlist.freestyle">Freestyle</span>
+                </label>
+                <button id="custom-preset-save" type="button" class="px-3 py-1 rounded bg-blue-600 hover:bg-blue-700 text-white cursor-pointer" data-i18n="settings.addPresetBtn">Add Preset</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Tab: Room Defaults -->
+          <div id="settings-panel-room-defaults" class="settings-panel hidden space-y-3">
+            <div class="grid grid-cols-2 gap-3">
+              <div>
+                <label for="setting-default-ruleset" class="text-xs text-gray-600 dark:text-gray-400 block mb-1" data-i18n="settings.defaultRuleset">Default Ruleset</label>
+                <select id="setting-default-ruleset" class="w-full border border-gray-300 dark:border-gray-600 rounded px-2 py-1.5 bg-gray-100 dark:bg-gray-700 text-gray-800 dark:text-gray-100">
+                  <option value="0">0 - osu!</option>
+                  <option value="1">1 - osu!taiko</option>
+                  <option value="2">2 - osu!catch</option>
+                  <option value="3">3 - osu!mania</option>
+                </select>
+              </div>
+              <div>
+                <label for="setting-default-beatmap" class="text-xs text-gray-600 dark:text-gray-400 block mb-1" data-i18n="settings.defaultBeatmap">Default Beatmap ID</label>
+                <input id="setting-default-beatmap" type="number" min="1" class="w-full border border-gray-300 dark:border-gray-600 rounded px-2 py-1.5 bg-gray-100 dark:bg-gray-700 text-gray-800 dark:text-gray-100" />
+              </div>
+            </div>
+            <div>
+              <label class="text-xs text-gray-600 dark:text-gray-400 block mb-1" data-i18n="settings.defaultMatchType">Default Match Type</label>
+              <div class="flex gap-4">
+                <label class="flex items-center gap-2 cursor-pointer text-gray-700 dark:text-gray-300">
+                  <input type="radio" name="setting_default_match_type" value="head_to_head" checked />
+                  <span data-i18n="roomSettings.h2h">Head-To-Head</span>
+                </label>
+                <label class="flex items-center gap-2 cursor-pointer text-gray-700 dark:text-gray-300">
+                  <input type="radio" name="setting_default_match_type" value="team_versus" />
+                  <span data-i18n="roomSettings.teamVersus">Team Versus</span>
+                </label>
+              </div>
+            </div>
+            <div>
+              <label class="text-xs text-gray-600 dark:text-gray-400 block mb-1" data-i18n="settings.defaultMaxParticipants">Default Max Participants</label>
+              <div class="flex items-center gap-3">
+                <label class="flex items-center gap-1.5 cursor-pointer text-gray-700 dark:text-gray-300 shrink-0">
+                  <input id="setting-default-unlimited" type="checkbox" class="rounded" checked />
+                  <span data-i18n="roomSettings.unlimited">Unlimited</span>
+                </label>
+                <input id="setting-default-max-participants" type="number" min="2" max="16" placeholder="2-16" disabled class="w-28 border border-gray-300 dark:border-gray-600 rounded px-2 py-1 bg-gray-100 dark:bg-gray-700 text-gray-800 dark:text-gray-100" />
+              </div>
+            </div>
+            <div>
+              <label for="setting-default-room-name" class="text-xs text-gray-600 dark:text-gray-400 block mb-1" data-i18n="settings.defaultRoomName">Default Room Name Template (optional)</label>
+              <input id="setting-default-room-name" type="text" placeholder="e.g. TOURNEY: () vs ()" data-i18n-placeholder="settings.defaultRoomNamePlaceholder" class="w-full border border-gray-300 dark:border-gray-600 rounded px-2 py-1.5 bg-gray-100 dark:bg-gray-700 text-gray-800 dark:text-gray-100" />
+            </div>
+          </div>
+        </div>
+
+        <div class="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-gray-200 dark:border-gray-700 flex-none">
+          <div class="flex items-center gap-1.5">
+            <button id="app-settings-import" type="button" title="Import App Settings JSON (also supports legacy Mod Presets JSON)" data-i18n="settings.importJson" data-i18n-title="settings.importJsonTitle" class="px-2.5 py-1.5 rounded text-xs bg-gray-200 dark:bg-gray-700 hover:bg-gray-300 dark:hover:bg-gray-600 text-gray-800 dark:text-gray-100 cursor-pointer">Import JSON</button>
+            <button id="app-settings-export" type="button" title="Export all App Settings to JSON" data-i18n="settings.exportJson" data-i18n-title="settings.exportJsonTitle" class="px-2.5 py-1.5 rounded text-xs bg-gray-200 dark:bg-gray-700 hover:bg-gray-300 dark:hover:bg-gray-600 text-gray-800 dark:text-gray-100 cursor-pointer">Export JSON</button>
+            <input id="app-settings-import-file" type="file" accept=".json,application/json" class="hidden" />
+            <button id="app-settings-reset-all" type="button" title="Reset all settings to defaults" data-i18n="settings.resetAll" data-i18n-title="settings.resetAllTitle" class="px-2.5 py-1.5 rounded text-xs bg-amber-500/20 hover:bg-amber-500/30 text-amber-800 dark:text-amber-300 cursor-pointer">Reset All</button>
+          </div>
+          <button id="app-settings-close" type="button" class="px-4 py-1.5 rounded text-sm bg-blue-600 hover:bg-blue-700 text-white cursor-pointer" data-i18n="modal.done">Done</button>
         </div>
       </div>
     </div>
@@ -351,69 +478,69 @@
 
       <!-- Update Banner -->
       <div id="update-banner" class="hidden flex-none flex items-center justify-between gap-3 px-4 py-2 mb-3 rounded-lg bg-indigo-600 text-white text-sm shadow">
-        <span id="update-banner-text">New version available</span>
+        <span id="update-banner-text" data-i18n="update.available">New version available</span>
         <div class="flex items-center gap-2 shrink-0">
-          <button id="update-banner-download" type="button" class="px-2.5 py-1 rounded bg-white text-indigo-700 font-medium text-xs hover:bg-indigo-50 cursor-pointer">View Release</button>
-          <button id="update-banner-dismiss" type="button" class="px-2 py-1 rounded bg-indigo-500/70 hover:bg-indigo-500 text-white text-xs cursor-pointer">Dismiss</button>
+          <button id="update-banner-download" type="button" class="px-2.5 py-1 rounded bg-white text-indigo-700 font-medium text-xs hover:bg-indigo-50 cursor-pointer" data-i18n="update.viewRelease">View Release</button>
+          <button id="update-banner-dismiss" type="button" class="px-2 py-1 rounded bg-indigo-500/70 hover:bg-indigo-500 text-white text-xs cursor-pointer" data-i18n="update.dismiss">Dismiss</button>
         </div>
       </div>
 
       <!-- Room Setup -->
       <div class="flex-none bg-white dark:bg-gray-800 rounded-lg shadow p-5 mb-4" id="room-setup">
-        <h2 class="text-lg font-medium mb-3">Room Setup</h2>
+        <h2 class="text-lg font-medium mb-3" data-i18n="home.roomSetup">Room Setup</h2>
 
-        <p class="text-gray-600 dark:text-gray-400 text-sm mb-2">Make Room</p>
+        <p class="text-gray-600 dark:text-gray-400 text-sm mb-2" data-i18n="home.makeRoom">Make Room</p>
         <div class="flex flex-wrap gap-3 mb-3">
           <div class="w-full md:w-1/3">
-            <label class="text-sm text-gray-600 dark:text-gray-400 block mb-1">Ruleset ID</label>
-            <input id="make-ruleset-id" type="number" value="0" placeholder="0=osu! 1=taiko 2=catch 3=mania" class="w-full border border-gray-300 dark:border-gray-600 rounded px-2 py-1 bg-gray-100 dark:bg-gray-700 text-gray-800 dark:text-gray-100" />
+            <label class="text-sm text-gray-600 dark:text-gray-400 block mb-1" data-i18n="home.rulesetId">Ruleset ID</label>
+            <input id="make-ruleset-id" type="number" value="0" placeholder="0=osu! 1=taiko 2=catch 3=mania" data-i18n-placeholder="home.rulesetPlaceholder" class="w-full border border-gray-300 dark:border-gray-600 rounded px-2 py-1 bg-gray-100 dark:bg-gray-700 text-gray-800 dark:text-gray-100" />
           </div>
           <div class="w-full md:w-1/3">
-            <label class="text-sm text-gray-600 dark:text-gray-400 block mb-1">Beatmap ID</label>
+            <label class="text-sm text-gray-600 dark:text-gray-400 block mb-1" data-i18n="home.beatmapId">Beatmap ID</label>
             <input value="23046" id="make-beatmap-id" type="number" class="w-full border border-gray-300 dark:border-gray-600 rounded px-2 py-1 bg-gray-100 dark:bg-gray-700 text-gray-800 dark:text-gray-100" />
           </div>
           <div class="w-full md:w-1/3">
-            <label class="text-sm text-gray-600 dark:text-gray-400 block mb-1">Room Name</label>
+            <label class="text-sm text-gray-600 dark:text-gray-400 block mb-1" data-i18n="home.roomName">Room Name</label>
             <input id="make-room-name" type="text" class="w-full border border-gray-300 dark:border-gray-600 rounded px-2 py-1 bg-gray-100 dark:bg-gray-700 text-gray-800 dark:text-gray-100" />
           </div>
           <div class="w-full md:w-1/3">
-            <label class="text-sm text-gray-600 dark:text-gray-400 block mb-1">Maximum participants</label>
+            <label class="text-sm text-gray-600 dark:text-gray-400 block mb-1" data-i18n="home.maxParticipants">Maximum participants</label>
             <div class="flex gap-2 items-center">
               <input id="make-room-max-participants" type="number" min="2" max="16" placeholder="2-16" disabled class="w-full border border-gray-300 dark:border-gray-600 rounded px-2 py-1 bg-gray-100 dark:bg-gray-700 text-gray-800 dark:text-gray-100" />
-              <button type="button" id="make-room-unlimited" aria-pressed="true" class="bg-pink-500 hover:bg-pink-600 text-white px-4 py-1 rounded whitespace-nowrap">Unlimited</button>
+              <button type="button" id="make-room-unlimited" aria-pressed="true" class="bg-pink-500 hover:bg-pink-600 text-white px-4 py-1 rounded whitespace-nowrap" data-i18n="roomSettings.unlimited">Unlimited</button>
             </div>
             <span class="text-xs text-red-500 hidden" id="make-room-slots-error"></span>
           </div>
           <div class="w-full md:w-1/3">
-            <label class="text-sm text-gray-600 dark:text-gray-400 block mb-1">Match Type</label>
+            <label class="text-sm text-gray-600 dark:text-gray-400 block mb-1" data-i18n="roomSettings.matchType">Match Type</label>
             <div class="flex gap-4 py-1">
               <label class="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300 cursor-pointer">
                 <input type="radio" name="make_match_type" value="head_to_head" checked />
-                Head-To-Head
+                <span data-i18n="roomSettings.h2h">Head-To-Head</span>
               </label>
               <label class="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300 cursor-pointer">
                 <input type="radio" name="make_match_type" value="team_versus" />
-                Team Versus
+                <span data-i18n="roomSettings.teamVersus">Team Versus</span>
               </label>
             </div>
           </div>
         </div>
         <div class="action-row">
-          <button id="make-room-btn" class="bg-pink-500 hover:bg-pink-600 text-white px-4 py-2 rounded">Make Room</button>
+          <button id="make-room-btn" class="bg-pink-500 hover:bg-pink-600 text-white px-4 py-2 rounded" data-i18n="home.makeRoom">Make Room</button>
           <span class="result-msg" id="make-room-result"></span>
         </div>
 
         <hr class="section-divider" />
 
-        <p class="text-gray-600 dark:text-gray-400 text-sm mb-2">Join Room</p>
+        <p class="text-gray-600 dark:text-gray-400 text-sm mb-2" data-i18n="home.joinRoom">Join Room</p>
         <div class="flex flex-wrap gap-3 mb-3">
           <div class="w-full md:w-1/3">
-            <label class="text-sm text-gray-600 dark:text-gray-400 block mb-1">Room ID</label>
+            <label class="text-sm text-gray-600 dark:text-gray-400 block mb-1" data-i18n="home.roomId">Room ID</label>
             <input id="join-room-id" type="number" class="w-full border border-gray-300 dark:border-gray-600 rounded px-2 py-1 bg-gray-100 dark:bg-gray-700 text-gray-800 dark:text-gray-100" />
           </div>
         </div>
         <div class="action-row">
-          <button id="join-room-btn" class="bg-pink-500 hover:bg-pink-600 text-white px-4 py-2 rounded">Join Room</button>
+          <button id="join-room-btn" class="bg-pink-500 hover:bg-pink-600 text-white px-4 py-2 rounded" data-i18n="home.joinRoom">Join Room</button>
           <span class="result-msg" id="join-room-result"></span>
         </div>
       </div>
@@ -424,10 +551,10 @@
         <!-- Room Overview Bar -->
         <div id="room-overview" class="flex-none flex flex-wrap items-center gap-2 px-3.5 py-2 rounded-lg bg-white dark:bg-gray-800 shadow text-xs">
           <span id="overview-players" class="overview-pill">Players 0/∞ (0/0 ready)</span>
-          <span id="overview-type" class="overview-pill">Head-To-Head</span>
-          <span id="overview-queue" class="overview-pill">Host Only</span>
-          <span id="overview-lock" class="overview-pill">Unlocked</span>
-          <span id="overview-password" class="overview-pill hidden">🔒 Password</span>
+          <span id="overview-type" class="overview-pill" data-i18n="roomSettings.h2h">Head-To-Head</span>
+          <span id="overview-queue" class="overview-pill" data-i18n="roomSettings.hostOnly">Host Only</span>
+          <span id="overview-lock" class="overview-pill" data-i18n="sidebar.unlocked">Unlocked</span>
+          <span id="overview-password" class="overview-pill hidden" data-i18n="overview.password">🔒 Password</span>
           <span class="flex-1"></span>
           <span id="overview-timer" class="hidden font-mono font-semibold px-2 py-0.5 rounded bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/40"></span>
           <span id="overview-start-countdown" class="hidden font-mono font-semibold px-2 py-0.5 rounded bg-rose-500/20 text-rose-700 dark:text-rose-300 border border-rose-500/40"></span>
@@ -437,42 +564,40 @@
         <div class="flex-1 min-h-[240px] flex flex-col bg-white dark:bg-gray-800 rounded-lg shadow p-4">
           <div class="flex-none flex flex-wrap items-center justify-between gap-2 mb-2">
             <div class="flex items-center gap-2">
-              <h2 class="text-lg font-medium">Chat</h2>
+              <h2 class="text-lg font-medium" data-i18n="chat.title">Chat</h2>
               <span class="text-xs px-2 py-0.5 rounded bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-200">
-                Status: <span class="font-semibold" id="cur-match-status">Idle</span>
+                <span data-i18n="status.label">Status:</span> <span class="font-semibold" id="cur-match-status" data-i18n="status.idle">Idle</span>
               </span>
             </div>
             <div class="flex flex-wrap items-center gap-1.5">
-              <button id="chat-autoscroll-btn" type="button" class="chat-toolbar-btn chat-toolbar-active" title="Toggle auto-scroll to latest messages">AutoScroll</button>
-              <button id="chat-timestamps-btn" type="button" class="chat-toolbar-btn chat-toolbar-active" title="Show or hide timestamps">Time</button>
-              <button id="chat-utc-btn" type="button" class="chat-toolbar-btn" title="Switch between local time and UTC+0">Local</button>
-              <button id="chat-savelog-btn" type="button" class="chat-toolbar-btn" title="Export chat log to file">Save Log</button>
+              <button id="chat-autoscroll-btn" type="button" class="chat-toolbar-btn chat-toolbar-active" title="Toggle auto-scroll to latest messages" data-i18n="chat.autoScroll" data-i18n-title="chat.autoScrollTitle">AutoScroll</button>
+              <button id="chat-savelog-btn" type="button" class="chat-toolbar-btn" title="Export chat log to file" data-i18n="chat.saveLog" data-i18n-title="chat.saveLogTitle">Save Log</button>
             </div>
           </div>
           <div id="chat-messages" class="scrollbar-hover flex-1 min-h-0 overflow-y-auto border border-gray-200 dark:border-gray-600 rounded p-2 mb-2.5 bg-gray-50 dark:bg-gray-700">
-            <div id="no-messages" class="text-gray-500 dark:text-gray-400 text-sm italic">No messages yet...</div>
+            <div id="no-messages" class="text-gray-500 dark:text-gray-400 text-sm italic" data-i18n="chat.noMessages">No messages yet...</div>
           </div>
           <div class="flex-none flex gap-2">
-            <input id="chat-input" type="text" class="flex-1 border border-gray-300 dark:border-gray-600 rounded px-3 py-2 text-sm bg-gray-100 dark:bg-gray-700 text-gray-800 dark:text-gray-100" placeholder="Type a message..." />
-            <button id="chat-send-btn" class="bg-blue-500 hover:bg-blue-600 text-white px-4 py-2 rounded text-sm">Send</button>
+            <input id="chat-input" type="text" class="flex-1 border border-gray-300 dark:border-gray-600 rounded px-3 py-2 text-sm bg-gray-100 dark:bg-gray-700 text-gray-800 dark:text-gray-100" placeholder="Type a message..." data-i18n-placeholder="chat.placeholder" />
+            <button id="chat-send-btn" class="bg-blue-500 hover:bg-blue-600 text-white px-4 py-2 rounded text-sm" data-i18n="chat.send">Send</button>
           </div>
       </div>
 
       <!-- Scores -->
       <div class="flex-none max-h-[38vh] flex flex-col bg-white dark:bg-gray-800 rounded-lg shadow p-4">
           <div class="flex-none flex flex-wrap items-center justify-between gap-2 mb-2">
-            <h2 class="text-lg font-medium">Scores</h2>
+            <h2 class="text-lg font-medium" data-i18n="scores.title">Scores</h2>
             <div class="flex items-center gap-2">
               <details id="score-copy-menu" class="relative">
-                <summary class="chat-toolbar-btn cursor-pointer list-none" title="Click a number directly to copy it">Copy ▾</summary>
+                <summary class="chat-toolbar-btn cursor-pointer list-none" title="Click a number directly to copy it" data-i18n="scores.copyMenu" data-i18n-title="scores.copyMenuTitle">Copy ▾</summary>
                 <div class="absolute right-0 bottom-full z-50 mb-1 flex flex-col gap-1 rounded bg-white dark:bg-gray-800 p-2 shadow whitespace-nowrap">
-                  <button id="copy-team-scores" type="button" disabled class="chat-toolbar-btn">Team scores · Red → Blue</button>
-                  <button id="copy-team-pp" type="button" disabled class="chat-toolbar-btn">Team PP · Red → Blue</button>
-                  <button id="copy-scores-btn" type="button" class="chat-toolbar-btn">Full results</button>
+                  <button id="copy-team-scores" type="button" disabled class="chat-toolbar-btn" data-i18n="scores.copyTeamScores">Team scores · Red → Blue</button>
+                  <button id="copy-team-pp" type="button" disabled class="chat-toolbar-btn" data-i18n="scores.copyTeamPP">Team PP · Red → Blue</button>
+                  <button id="copy-scores-btn" type="button" class="chat-toolbar-btn" data-i18n="scores.copyFullResults">Full results</button>
                 </div>
               </details>
               <div class="text-sm">
-                <span class="label p-1/2">Match Type:</span>
+                <span class="label p-1/2" data-i18n="scores.matchTypeLabel">Match Type:</span>
                 <span class="value status-idle" id="cur-match-type">N/A</span>
               </div>
             </div>
@@ -482,7 +607,7 @@
           <div id="score-teams" class="hidden grid grid-cols-2 gap-4 w-full">
             <div class="flex flex-col min-w-0 bg-red-50 dark:bg-red-900/20 rounded p-3 score">
                 <div class="flex justify-between items-center mb-3 gap-2">
-                  <div class="font-bold text-lg score-team-name">Red team</div>
+                  <div class="font-bold text-lg score-team-name" data-i18n="scores.redTeam">Red team</div>
                   <div class="flex flex-col items-end font-mono leading-tight">
                     <button type="button" disabled class="score-value font-bold text-2xl score-team-total text-right"></button>
                     <button type="button" disabled class="score-value text-sm font-semibold text-pink-600 dark:text-pink-400 score-team-pp text-right"></button>
@@ -496,7 +621,7 @@
                     <button type="button" disabled class="score-value font-bold text-2xl score-team-total text-left"></button>
                     <button type="button" disabled class="score-value text-sm font-semibold text-pink-600 dark:text-pink-400 score-team-pp text-left"></button>
                   </div>
-                  <div class="font-bold text-lg score-team-name text-right">Blue team</div>
+                  <div class="font-bold text-lg score-team-name text-right" data-i18n="scores.blueTeam">Blue team</div>
                 </div>
                 <div class="score-players space-y-1"></div>
             </div>
@@ -514,7 +639,7 @@
       <div class="flex items-center gap-1 h-full px-2.5 cursor-pointer select-none bg-black/15 hover:bg-black/25 text-sm whitespace-nowrap tab-item">
         <span id="notification" class="w-2 h-2 bg-yellow-400 rounded-full hidden shrink-0"></span>
         <span class="tab-label px-0.5"></span>
-        <button type="button" class="tab-detach-btn text-xs px-1 py-0.5 rounded hover:bg-black/25 text-white/80 hover:text-white leading-none cursor-pointer" title="Pop out to window">⧉</button>
+        <button type="button" class="tab-detach-btn text-xs px-1 py-0.5 rounded hover:bg-black/25 text-white/80 hover:text-white leading-none cursor-pointer" title="Pop out to window" data-i18n-title="toast.popOutTitle">⧉</button>
       </div>
     </template>
     <template id="player-item">

@@ -277,6 +277,24 @@
   margin-top: 16px;
 }
 
+#app-settings-modal {
+  display: none;
+  position: fixed;
+  inset: 0;
+  background: rgba(0,0,0,0.55);
+  z-index: 2100;
+  align-items: center;
+  justify-content: center;
+}
+#app-settings-modal.visible { display: flex; }
+
+#app-settings-modal .modal-content {
+  border-radius: 10px;
+  padding: 20px;
+  max-width: 560px;
+  width: 92%;
+}
+
 
 #room-sidebar {
   position: fixed;
@@ -718,6 +736,37 @@ input[type="number"]:disabled {
   .dark .timer-preset-active {
     background: #2563eb;
     border-color: #3b82f6;
+    color: #ffffff;
+  }
+
+  /* 全局设置弹窗 Tab 按钮 */
+  .app-settings-tab {
+    font-size: 0.78rem;
+    font-weight: 600;
+    padding: 5px 10px;
+    border-radius: 6px;
+    background: transparent;
+    color: #4b5563;
+    border: none;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .app-settings-tab:hover {
+    background: #f3f4f6;
+    color: #111827;
+  }
+  .dark .app-settings-tab {
+    color: #9ca3af;
+  }
+  .dark .app-settings-tab:hover {
+    background: #374151;
+    color: #f3f4f6;
+  }
+  .app-settings-tab-active,
+  .app-settings-tab-active:hover,
+  .dark .app-settings-tab-active,
+  .dark .app-settings-tab-active:hover {
+    background: #db2777;
     color: #ffffff;
   }
 }

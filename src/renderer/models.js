@@ -17,6 +17,8 @@ import {
     importRoomEvents
 } from './utils.js'
 import { formatModForInput } from './modHandler.js'
+import { getAppSettings } from './appSettings.js'
+import { t } from './i18n.js'
 
 const STATUS_BADGE_CLASSES = {
     idle: 'status-badge-idle',
@@ -28,15 +30,25 @@ const STATUS_BADGE_CLASSES = {
 }
 const ALL_STATUS_BADGE_CLASSES = Object.values(STATUS_BADGE_CLASSES)
 
-const QUEUE_MODE_LABELS = {
-    host_only: 'Host Only',
-    all_players: 'All Players',
-    all_players_round_robin: 'Round Robin'
+const QUEUE_MODE_KEYS = {
+    host_only: 'roomSettings.hostOnly',
+    all_players: 'roomSettings.allPlayers',
+    all_players_round_robin: 'roomSettings.roundRobinShort'
 }
 
-const MATCH_TYPE_LABELS = {
-    head_to_head: 'Head-To-Head',
-    team_versus: 'Team Versus'
+const MATCH_TYPE_KEYS = {
+    head_to_head: 'roomSettings.h2h',
+    team_versus: 'roomSettings.teamVersus'
+}
+
+const ROOM_STATUS_KEYS = {
+    Idle: 'status.idle',
+    Countdown: 'status.countdown',
+    Playing: 'status.playing'
+}
+
+function formatRoomStatus(status) {
+    return ROOM_STATUS_KEYS[status] ? t(ROOM_STATUS_KEYS[status]) : status
 }
 
 function hideRoomActions() {
@@ -74,6 +86,7 @@ export class Room {
         this.msg_history = []
         this.sent_history = []
         this.chat_draft = ''
+        this.timer_reason_draft = ''
         this.score_contexts = {}
         this.current_match = null
         this.score_status = ''
@@ -96,6 +109,7 @@ export class Room {
         this.last_scores = null
         this.score_generation = 0
         this.editing_playlist_item = 0
+        this.local_timer = null
         this.server_countdowns = new Map()
         this.server_countdown_interval = null
 
@@ -157,6 +171,7 @@ export class Room {
         room.last_completed_playlist_id = snapshot.last_completed_playlist_id ?? null
         room.known_teams = { ...(snapshot.known_teams ?? {}) }
         room.chat_draft = snapshot.chat_draft ?? ''
+        room.timer_reason_draft = snapshot.timer_reason_draft ?? ''
         room.score_contexts = structuredClone(snapshot.score_contexts ?? {})
         room.current_match = structuredClone(snapshot.current_match ?? null)
         room.score_status = snapshot.score_status ?? ''
@@ -201,7 +216,17 @@ export class Room {
             }
         }
 
-        // 无缝续接未结束的服务端倒计时（含 timer、match_start 与 server_shutting_down）
+        // 无缝续接未结束的本地聊天倒计时与服务端倒计时（拆合窗不重复发送开播消息）
+        if (snapshot.local_timer?.endAt && snapshot.local_timer.endAt > Date.now()) {
+            const remaining = Math.ceil((snapshot.local_timer.endAt - Date.now()) / 1000)
+            if (remaining > 0) {
+                room.startLocalTimer(remaining, snapshot.local_timer.reason ?? "", {
+                    announceStart: false,
+                    endAt: snapshot.local_timer.endAt,
+                    lastAnnounced: snapshot.local_timer.lastAnnounced ?? null
+                })
+            }
+        }
         for (const cd of snapshot.server_countdowns ?? []) {
             if (cd?.endAt && cd.endAt > Date.now()) {
                 room.startServerCountdown((cd.endAt - Date.now()) / 1000, cd.type, cd.id, cd.endAt, cd.reason ?? "")
@@ -254,21 +279,33 @@ export class Room {
             msg_history: structuredClone(this.msg_history),
             sent_history: [...this.sent_history],
             chat_draft: this.chat_draft,
+            timer_reason_draft: this.timer_reason_draft,
             score_contexts: structuredClone(this.score_contexts),
             current_match: structuredClone(this.current_match),
             score_status: this.score_status,
             score_pending: this.score_pending,
             score_order_uncertain: this.score_order_uncertain,
             history_loaded: this.history_loaded,
+            local_timer: this.local_timer && this.local_timer.endAt > Date.now()
+                ? {
+                    endAt: this.local_timer.endAt,
+                    reason: this.local_timer.reason,
+                    lastAnnounced: this.local_timer.lastAnnounced
+                }
+                : null,
             server_countdowns: Array.from(this.server_countdowns.values()).map(cd => ({ ...cd })),
             events: exportRoomEvents(this.id)
         }
     }
 
     /**
-     * 移交窗口前停止本窗口的定时器句柄，避免源窗口继续刷新
+     * 移交窗口前停止本窗口的定时器句柄，避免源窗口与目标窗口重复播报或刷新
      */
     pauseTimersForTransfer() {
+        if (this.local_timer?.intervalId != null) {
+            clearInterval(this.local_timer.intervalId)
+            this.local_timer.intervalId = null
+        }
         if (this.server_countdown_interval != null) {
             clearInterval(this.server_countdown_interval)
             this.server_countdown_interval = null
@@ -769,20 +806,115 @@ export class Room {
     }
 
     /**
-     * 调用 osu!lazer 原生 StartTimer 启动房间服务端倒计时
+     * 启动 Legacy Chat Timer（聊天报时，兼容 2026.1215.0-lazer 正式版，基于绝对截止时间防漂移）
+     */
+    startLocalTimer(seconds, reason = "", { announceStart = true, endAt = null, lastAnnounced = null } = {}) {
+        this.stopLocalTimer(true)
+        const duration = Math.max(1, Math.round(Number(seconds) || 0))
+        const trimmedReason = String(reason ?? "").trim()
+        const prefix = trimmedReason ? `[${trimmedReason}] ` : ""
+        const targetEndAt = endAt ?? (Date.now() + duration * 1000)
+        const remainingNow = Math.max(1, Math.ceil((targetEndAt - Date.now()) / 1000))
+        const informTimes = [30, 15, 10, 5]
+
+        const timer = {
+            endAt: targetEndAt,
+            reason: trimmedReason,
+            lastRemaining: remainingNow,
+            lastAnnounced: lastAnnounced ?? remainingNow,
+            intervalId: null
+        }
+        this.local_timer = timer
+
+        if (announceStart && this.chat_channel_id) {
+            window.api.api.SendMessage(this.chat_channel_id, `${prefix}Started a countdown for ${duration} seconds`)
+        }
+        this.updateTimerUI()
+
+        timer.intervalId = setInterval(() => {
+            if (this.local_timer !== timer) {
+                clearInterval(timer.intervalId)
+                return
+            }
+            const remaining = Math.max(0, Math.ceil((timer.endAt - Date.now()) / 1000))
+            if (remaining <= 0) {
+                clearInterval(timer.intervalId)
+                this.local_timer = null
+                this.updateTimerUI()
+                if (this.chat_channel_id) {
+                    window.api.api.SendMessage(this.chat_channel_id, `${prefix}The countdown has ended.`)
+                }
+                return
+            }
+            if (remaining !== timer.lastRemaining) {
+                timer.lastRemaining = remaining
+                this.updateTimerUI()
+                if (
+                    remaining !== timer.lastAnnounced &&
+                    (informTimes.includes(remaining) || remaining % 60 === 0)
+                ) {
+                    timer.lastAnnounced = remaining
+                    let msg = `${prefix}The countdown has `
+                    msg += remaining >= 60 ? `${Math.floor(remaining / 60)} minutes ` : ""
+                    msg += remaining % 60 !== 0 ? `${remaining % 60} seconds remaining.` : "remaining."
+                    if (this.chat_channel_id) {
+                        window.api.api.SendMessage(this.chat_channel_id, msg)
+                    }
+                }
+            }
+        }, 500)
+
+        return { success: true, data: { mode: "legacy" } }
+    }
+
+    hasActiveLocalTimer() {
+        return Boolean(this.local_timer && this.local_timer.endAt > Date.now())
+    }
+
+    hasActiveTimer() {
+        return this.hasActiveLocalTimer() || this.hasServerCountdownType("timer")
+    }
+
+    stopLocalTimer(silent = false) {
+        if (!this.local_timer) return false
+        const hadRunning = this.local_timer.intervalId != null || this.local_timer.endAt > Date.now()
+        if (this.local_timer.intervalId != null) {
+            clearInterval(this.local_timer.intervalId)
+        }
+        this.local_timer = null
+        if (!silent && hadRunning) {
+            this.addSystemMsg("Timer countdown aborted.")
+        }
+        this.updateTimerUI()
+        return hadRunning
+    }
+
+    /**
+     * 按当前设置模式启动计时器（legacy 为聊天报时，native 为 osu!lazer 原生 StartTimer）
      */
     startTimer(seconds, reason = "") {
         const duration = Math.max(1, Math.round(Number(seconds) || 0))
         const trimmedReason = String(reason ?? "").trim()
-        const request = trimmedReason ? { duration, reason: trimmedReason } : { duration }
-        return osu.StartTimer(this.id, request)
+        const timerMode = getAppSettings().timer.mode
+        if (timerMode === "native") {
+            this.stopLocalTimer(true)
+            const request = trimmedReason ? { duration, reason: trimmedReason } : { duration }
+            return osu.StartTimer(this.id, request)
+        }
+        return this.startLocalTimer(duration, trimmedReason)
     }
 
     /**
-     * 调用 osu!lazer 原生 StopTimer 中止房间服务端倒计时
+     * 停止当前房间的普通计时器（优先清理本地计时器；仅在原生模式或存在服务端 timer 时调用 StopTimer）
      */
-    stopTimer() {
-        return osu.StopTimer(this.id)
+    stopTimer({ silent = false } = {}) {
+        const stoppedLocal = this.stopLocalTimer(silent)
+        const hasServerTimer = this.hasServerCountdownType("timer")
+        const isNativeMode = getAppSettings().timer.mode === "native"
+        if (hasServerTimer || (!stoppedLocal && isNativeMode)) {
+            return osu.StopTimer(this.id)
+        }
+        return Promise.resolve({ success: true, data: { mode: "legacy" } })
     }
 
     /**
@@ -825,7 +957,7 @@ export class Room {
                 if (expiredMatchStart && this.status === "Countdown" && !this.hasServerCountdownType("match_start")) {
                     this.status = "Idle"
                     const statusEl = document.getElementById("cur-match-status")
-                    if (this.active && statusEl) statusEl.textContent = this.status
+                    if (this.active && statusEl) statusEl.textContent = formatRoomStatus(this.status)
                 }
                 this.updateTimerUI()
             }, 500)
@@ -871,8 +1003,14 @@ export class Room {
                     break
                 }
             }
+            if (!activeTimer && this.local_timer) {
+                const rem = Math.max(0, Math.ceil((this.local_timer.endAt - now) / 1000))
+                if (rem > 0) {
+                    activeTimer = { rem, reason: this.local_timer.reason }
+                }
+            }
             if (activeTimer) {
-                const label = activeTimer.reason || "Timer"
+                const label = activeTimer.reason || t("overview.timerDefault")
                 timerBadge.textContent = `${label} ${formatCountdown(activeTimer.rem)}`
                 timerBadge.classList.remove("hidden")
             } else {
@@ -887,7 +1025,7 @@ export class Room {
                 if (entry.type === "timer") continue
                 const rem = Math.max(0, Math.ceil((entry.endAt - now) / 1000))
                 if (rem <= 0) continue
-                const label = entry.type === "server_shutting_down" ? "Shutdown" : "Start"
+                const label = entry.type === "server_shutting_down" ? t("overview.shutdownCountdown") : t("overview.startCountdown")
                 parts.push({ order: entry.type === "match_start" ? 0 : 1, text: `${label} ${formatCountdown(rem)}` })
             }
             parts.sort((a, b) => a.order - b.order)
@@ -1021,7 +1159,7 @@ export class Room {
         const prevScrollTop = chatbox.scrollTop
 
         if (this.msg_history.length === 0) {
-            chatbox.innerHTML = '<div id="no-messages" class="text-gray-500 dark:text-gray-400 text-sm italic">No messages yet...</div>'
+            chatbox.innerHTML = `<div id="no-messages" class="text-gray-500 dark:text-gray-400 text-sm italic">${t("chat.noMessages")}</div>`
             return
         }
 
@@ -1080,19 +1218,24 @@ export class Room {
 
         const playersEl = document.getElementById("overview-players")
         if (playersEl) {
-            playersEl.textContent = `Players ${nonRefPlayers.length}/${capLabel} (${readyCount}/${activeParticipants.length} ready)`
+            playersEl.textContent = t("overview.players", {
+                cur: nonRefPlayers.length,
+                max: capLabel,
+                ready: readyCount,
+                eligible: activeParticipants.length
+            })
         }
         const typeEl = document.getElementById("overview-type")
         if (typeEl) {
-            typeEl.textContent = MATCH_TYPE_LABELS[this.type] ?? this.type
+            typeEl.textContent = MATCH_TYPE_KEYS[this.type] ? t(MATCH_TYPE_KEYS[this.type]) : this.type
         }
         const queueEl = document.getElementById("overview-queue")
         if (queueEl) {
-            queueEl.textContent = QUEUE_MODE_LABELS[this.queue_mode] ?? this.queue_mode
+            queueEl.textContent = QUEUE_MODE_KEYS[this.queue_mode] ? t(QUEUE_MODE_KEYS[this.queue_mode]) : this.queue_mode
         }
         const lockEl = document.getElementById("overview-lock")
         if (lockEl) {
-            lockEl.textContent = this.locked ? "Locked" : "Unlocked"
+            lockEl.textContent = this.locked ? t("sidebar.locked") : t("sidebar.unlocked")
             lockEl.classList.toggle("overview-pill-warn", this.locked)
         }
         const pwEl = document.getElementById("overview-password")
@@ -1103,7 +1246,7 @@ export class Room {
         const refBtn = document.getElementById("add-referee")
         if (refBtn) {
             const count = this.ref_ids.size
-            refBtn.textContent = count > 0 ? `Referees (${count})` : "Referees"
+            refBtn.textContent = count > 0 ? t("nav.refereesCount", { count }) : t("nav.referees")
         }
         this.updateTimerUI()
     }
@@ -1161,7 +1304,7 @@ export class Room {
         req_mods_div.classList.toggle("hidden", !hasReqModSettings)
         this.#updateModSettingsEmptyState()
         // Match State
-        document.getElementById('toggle-lock-btn').textContent = this.locked ? "Locked" : "Unlocked"
+        document.getElementById('toggle-lock-btn').textContent = this.locked ? t("sidebar.locked") : t("sidebar.unlocked")
 
         // Playlist Items
         document.getElementById("playlist-items").innerHTML = ""
@@ -1170,13 +1313,13 @@ export class Room {
         }
 
         // Match Status
-        document.getElementById('cur-match-status').textContent = this.status
+        document.getElementById('cur-match-status').textContent = formatRoomStatus(this.status)
 
         // Match Control
         if (this.status == "Playing") {
-            document.getElementById("abort-match-btn").textContent = "Abort Match";
+            document.getElementById("abort-match-btn").textContent = t("sidebar.abortMatch");
         } else {
-            document.getElementById("abort-match-btn").textContent = "Cancel Start";
+            document.getElementById("abort-match-btn").textContent = t("sidebar.cancelStart");
         }
 
         // Room Overview Bar & Referees count
@@ -1196,12 +1339,13 @@ export class Room {
         hideRoomActions()
         document.getElementById('room-setup').classList.remove('hidden')
 
-        document.getElementById("chat-messages").innerHTML = '<div id="no-messages" class="text-gray-500 dark:text-gray-400 text-sm italic">No messages yet...</div>'
+        document.getElementById("chat-messages").innerHTML = `<div id="no-messages" class="text-gray-500 dark:text-gray-400 text-sm italic">${t("chat.noMessages")}</div>`
         setActiveEventRoom(null)
         refreshRoomList()
     }
 
     close() {
+        this.stopLocalTimer(true)
         this.stopServerCountdown()
         this.hideUI()
     }
@@ -1268,6 +1412,7 @@ export class EventQueue {
                     if (data.kicked_user_id == window.me?.id) {
                         this.arr.length = 0
                         const wasActive = this.room.active
+                        this.room.stopLocalTimer(true)
                         this.room.stopServerCountdown()
                         this.onSelfKicked?.(this.room.id, wasActive)
                         if (wasActive) this.room.hideUI()
