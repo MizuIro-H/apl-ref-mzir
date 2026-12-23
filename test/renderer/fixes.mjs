@@ -297,12 +297,12 @@ function setupEnvironment() {
     const makeTypeTeam = reg(makeEl("input", "", [], { name: "make_match_type", value: "team_versus" }));
     makeTypeTeam.value = "team_versus";
     makeTypeTeam.checked = false;
-    const timerModeLegacy = reg(makeEl("input", "", [], { name: "setting_timer_mode", value: "legacy" }));
-    timerModeLegacy.value = "legacy";
-    timerModeLegacy.checked = true;
     const timerModeNative = reg(makeEl("input", "", [], { name: "setting_timer_mode", value: "native" }));
     timerModeNative.value = "native";
-    timerModeNative.checked = false;
+    timerModeNative.checked = true;
+    const timerModeLegacy = reg(makeEl("input", "", [], { name: "setting_timer_mode", value: "legacy" }));
+    timerModeLegacy.value = "legacy";
+    timerModeLegacy.checked = false;
     const defMatchH2h = reg(makeEl("input", "", [], { name: "setting_default_match_type", value: "head_to_head" }));
     defMatchH2h.value = "head_to_head";
     defMatchH2h.checked = true;
@@ -1378,41 +1378,41 @@ describe("apl-ref regression fixes", async () => {
         assert.ok(playerItems[0].querySelector(".player-status").classList.contains("status-badge-ready"));
         assert.ok(playerItems[2].querySelector(".player-status").classList.contains("status-badge-spectating"));
 
-        // Default Legacy Chat Timer mode & Native Server Timer mode via App Settings
+        // Default Native Server Timer mode & Legacy Chat Timer fallback via App Settings
         env.sentCommands.length = 0;
-        env.sentMessages.length = 0;
         await env.byId.get("timer-120").click();
-        assert.deepEqual(env.sentCommands, []);
-        assert.ok(env.sentMessages.some(m => m[1] === "Started a countdown for 120 seconds"));
+        assert.deepEqual(env.sentCommands, [["StartTimer", 201, { duration: 120 }]]);
+        env.emitEvent("CountdownStarted", { room_id: 201, countdown_id: 8, seconds: 120, type: "timer" });
+        await env.flush();
         assert.strictEqual(env.byId.get("overview-timer").textContent, "Timer 02:00");
         assert.ok(!env.byId.get("overview-timer").classList.contains("hidden"));
-        await env.byId.get("stop-countdown-btn").click();
-        assert.deepEqual(env.sentCommands, []);
-        assert.ok(env.byId.get("overview-timer").classList.contains("hidden"));
 
-        // Switch to Native Server Timer mode and verify StartTimer / StopTimer without loop
+        env.sentCommands.length = 0;
+        await env.byId.get("stop-countdown-btn").click();
+        assert.deepEqual(env.sentCommands, [["StopTimer", 201]]);
+        env.sentCommands.length = 0;
+        env.emitEvent("CountdownStopped", { room_id: 201, countdown_id: 8, type: "timer" });
+        await env.flush();
+        assert.ok(env.byId.get("overview-timer").classList.contains("hidden"));
+        // CountdownStopped 仅清理本地状态，绝不能回环再次发送 StopTimer
+        assert.deepEqual(env.sentCommands, []);
+
+        // Switch to Legacy Chat Timer fallback and verify local chat announcements
         const timerModeRadios = env.byName.get("setting_timer_mode");
         timerModeRadios[0].checked = false;
         timerModeRadios[1].checked = true;
         await timerModeRadios[1].dispatch("change");
         try {
             env.sentCommands.length = 0;
+            env.sentMessages.length = 0;
             await env.byId.get("timer-120").click();
-            assert.deepEqual(env.sentCommands, [["StartTimer", 201, { duration: 120 }]]);
-            env.emitEvent("CountdownStarted", { room_id: 201, countdown_id: 8, seconds: 120, type: "timer" });
-            await env.flush();
+            assert.deepEqual(env.sentCommands, []);
+            assert.ok(env.sentMessages.some(m => m[1] === "Started a countdown for 120 seconds"));
             assert.strictEqual(env.byId.get("overview-timer").textContent, "Timer 02:00");
             assert.ok(!env.byId.get("overview-timer").classList.contains("hidden"));
-
-            env.sentCommands.length = 0;
             await env.byId.get("stop-countdown-btn").click();
-            assert.deepEqual(env.sentCommands, [["StopTimer", 201]]);
-            env.sentCommands.length = 0;
-            env.emitEvent("CountdownStopped", { room_id: 201, countdown_id: 8, type: "timer" });
-            await env.flush();
-            assert.ok(env.byId.get("overview-timer").classList.contains("hidden"));
-            // CountdownStopped 仅清理本地状态，绝不能回环再次发送 StopTimer
             assert.deepEqual(env.sentCommands, []);
+            assert.ok(env.byId.get("overview-timer").classList.contains("hidden"));
         } finally {
             timerModeRadios[0].checked = true;
             timerModeRadios[1].checked = false;
@@ -1879,7 +1879,7 @@ describe("apl-ref regression fixes", async () => {
         assert.strictEqual(exported.version, 1);
         assert.strictEqual(exported.kind, "apl-ref-settings");
         assert.deepStrictEqual(exported.modPresets.map(p => p.name), ["NM", "HD", "HR", "DT", "FM"]);
-        assert.strictEqual(exported.timer.mode, "legacy");
+        assert.strictEqual(exported.timer.mode, "native");
 
         const importInput = env.byId.get("app-settings-import-file");
         const triggerImportText = async (content) => {
@@ -2668,11 +2668,11 @@ describe("apl-ref regression fixes", async () => {
             await env.flush();
         };
 
-        // 切换到 Native Server Timer 模式测试原生 !mp timer 协议
+        // 确保处于默认 Native Server Timer 模式测试原生 !mp timer 协议
         const timerModeRadios = env.byName.get("setting_timer_mode");
-        timerModeRadios[0].checked = false;
-        timerModeRadios[1].checked = true;
-        await timerModeRadios[1].dispatch("change");
+        timerModeRadios[0].checked = true;
+        timerModeRadios[1].checked = false;
+        await timerModeRadios[0].dispatch("change");
 
         try {
             // 非法时长被拦截，不发 StartTimer
@@ -2813,9 +2813,9 @@ describe("apl-ref regression fixes", async () => {
         await env.flush();
 
         const timerModeRadios = env.byName.get("setting_timer_mode");
-        timerModeRadios[0].checked = false;
-        timerModeRadios[1].checked = true;
-        await timerModeRadios[1].dispatch("change");
+        timerModeRadios[0].checked = true;
+        timerModeRadios[1].checked = false;
+        await timerModeRadios[0].dispatch("change");
 
         const reasonInput = env.byId.get("timer-reason-input");
         const clearBtn = env.byId.get("timer-reason-clear");
@@ -2944,46 +2944,52 @@ describe("apl-ref regression fixes", async () => {
         assert.equal(reasonInput.value, "");
         assert.equal(roomB.timer_reason_draft, "");
 
-        // 2. Legacy Chat Timer 带 Reason 报时、拆合窗续接与 autoCancelOnStart 开关
-        env.sentMessages.length = 0;
-        env.sentCommands.length = 0;
-        reasonInput.value = "Ready Phase";
-        await reasonInput.dispatch("input");
-        await env.byId.get("timer-90").click();
-        assert.deepEqual(env.sentCommands, []);
-        assert.ok(env.sentMessages.some(m => m[1] === "[Ready Phase] Started a countdown for 90 seconds"));
-        assert.equal(reasonInput.value, "");
-        assert.equal(env.byId.get("overview-timer").textContent, "Ready Phase 01:30");
-
-        // 拆窗并合回后保留 local_timer 与新输入的 timer_reason_draft
-        reasonInput.value = "Draft Kept";
-        await reasonInput.dispatch("input");
-        await window.detachRoomById(431);
-        const snap431 = env.windowCalls.find(c => c[0] === "DetachRoom" && c[1] === 431)[2];
-        await env.emitRoomReattached({ roomId: 431, snapshot: snap431 });
-        await env.flush();
-        assert.equal(reasonInput.value, "Draft Kept");
-        assert.match(env.byId.get("overview-timer").textContent, /^Ready Phase 01:(?:29|30)$/);
-
-        // 关闭 autoCancelOnStart 后开赛不会停掉当前计时器
-        autoCancelEl.checked = false;
-        await autoCancelEl.dispatch("change");
-        await env.byId.get("start-5").click();
-        assert.equal(window.rooms()[431].hasActiveLocalTimer(), true);
-
-        // 重新打开 autoCancelOnStart 后开赛自动静默停止本地计时器（不发 StopTimer）
-        autoCancelEl.checked = true;
-        await autoCancelEl.dispatch("change");
-        env.sentCommands.length = 0;
-        await env.byId.get("start-5").click();
-        assert.equal(window.rooms()[431].hasActiveLocalTimer(), false);
-        assert.deepEqual(env.sentCommands, [["StartMatch", 431, { countdown: 5 }]]);
-        assert.ok(env.byId.get("overview-timer").classList.contains("hidden"));
-
-        // 3. P2 异步回包防错清：A 房发送慢速 Native StartTimer 期间切去 B 房，回包后不得清空 B 房输入
+        // 2. 切换到 Legacy Chat Timer 测带 Reason 报时、拆合窗续接与 autoCancelOnStart 开关
         timerModeRadios[0].checked = false;
         timerModeRadios[1].checked = true;
         await timerModeRadios[1].dispatch("change");
+        try {
+            env.sentMessages.length = 0;
+            env.sentCommands.length = 0;
+            reasonInput.value = "Ready Phase";
+            await reasonInput.dispatch("input");
+            await env.byId.get("timer-90").click();
+            assert.deepEqual(env.sentCommands, []);
+            assert.ok(env.sentMessages.some(m => m[1] === "[Ready Phase] Started a countdown for 90 seconds"));
+            assert.equal(reasonInput.value, "");
+            assert.equal(env.byId.get("overview-timer").textContent, "Ready Phase 01:30");
+
+            // 拆窗并合回后保留 local_timer 与新输入的 timer_reason_draft
+            reasonInput.value = "Draft Kept";
+            await reasonInput.dispatch("input");
+            await window.detachRoomById(431);
+            const snap431 = env.windowCalls.find(c => c[0] === "DetachRoom" && c[1] === 431)[2];
+            await env.emitRoomReattached({ roomId: 431, snapshot: snap431 });
+            await env.flush();
+            assert.equal(reasonInput.value, "Draft Kept");
+            assert.match(env.byId.get("overview-timer").textContent, /^Ready Phase 01:(?:29|30)$/);
+
+            // 关闭 autoCancelOnStart 后开赛不会停掉当前计时器
+            autoCancelEl.checked = false;
+            await autoCancelEl.dispatch("change");
+            await env.byId.get("start-5").click();
+            assert.equal(window.rooms()[431].hasActiveLocalTimer(), true);
+
+            // 重新打开 autoCancelOnStart 后开赛自动静默停止本地计时器（不发 StopTimer）
+            autoCancelEl.checked = true;
+            await autoCancelEl.dispatch("change");
+            env.sentCommands.length = 0;
+            await env.byId.get("start-5").click();
+            assert.equal(window.rooms()[431].hasActiveLocalTimer(), false);
+            assert.deepEqual(env.sentCommands, [["StartMatch", 431, { countdown: 5 }]]);
+            assert.ok(env.byId.get("overview-timer").classList.contains("hidden"));
+        } finally {
+            timerModeRadios[0].checked = true;
+            timerModeRadios[1].checked = false;
+            await timerModeRadios[0].dispatch("change");
+        }
+
+        // 3. P2 异步回包防错清：A 房发送慢速 Native StartTimer 期间切去 B 房，回包后不得清空 B 房输入
         const slowStart = Promise.withResolvers();
         env.apiState.startTimerImpl = async () => slowStart.promise;
         try {
@@ -3002,9 +3008,6 @@ describe("apl-ref regression fixes", async () => {
             assert.equal(window.rooms()[431].timer_reason_draft, "Blue Timeout");
         } finally {
             env.apiState.startTimerImpl = null;
-            timerModeRadios[0].checked = true;
-            timerModeRadios[1].checked = false;
-            await timerModeRadios[0].dispatch("change");
         }
 
         // 4. App Settings 内自定义新增/编辑/删除/重置 Timer Reason Presets
@@ -3048,11 +3051,14 @@ describe("apl-ref regression fixes", async () => {
             assert.ok(MESSAGES["zh-CN"][key].trim().length > 0, `Empty zh-CN key: ${key}`);
         }
 
-        // 核对 index.html 中所有 data-i18n* 引用的词条键均存在且包含 Tachyon 最低版本说明
+        // 核对 index.html 中所有 data-i18n* 引用的词条键均存在且包含 lazer release / tachyon 最低版本说明
         const { readFileSync } = await import("node:fs");
         const html = readFileSync(new URL("../../src/renderer/index.html", import.meta.url), "utf8");
-        assert.ok(html.includes("tachyon ≥ 2026.1204.0"));
-        assert.ok(MESSAGES["zh-CN"]["settings.timerNativeDesc"].includes("tachyon ≥ 2026.1204.0"));
+        assert.ok(html.includes("2026.1223.1") && html.includes("tachyon ≥ 2026.1204.0"));
+        assert.ok(
+            MESSAGES["zh-CN"]["settings.timerNativeDesc"].includes("2026.1223.1") &&
+            MESSAGES["zh-CN"]["settings.timerNativeDesc"].includes("tachyon ≥ 2026.1204.0")
+        );
         for (const match of html.matchAll(/data-i18n(?:-[a-z]+)?="([^"]+)"/g)) {
             const key = match[1];
             assert.ok(Object.hasOwn(MESSAGES.en, key), `Missing i18n key in en: ${key}`);

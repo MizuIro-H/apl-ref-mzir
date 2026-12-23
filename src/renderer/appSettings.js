@@ -86,7 +86,7 @@ function normalizeStoredAppSettings(raw) {
     const src = raw && typeof raw === "object" ? raw : {};
     const language = VALID_LANGUAGES.has(src.language) ? src.language : "en";
     const timerSrc = src.timer && typeof src.timer === "object" ? src.timer : {};
-    const mode = VALID_TIMER_MODES.has(timerSrc.mode) ? timerSrc.mode : "legacy";
+    const mode = VALID_TIMER_MODES.has(timerSrc.mode) ? timerSrc.mode : "native";
     const autoCancelOnStart = timerSrc.autoCancelOnStart !== false;
     const reasonPresets = Array.isArray(timerSrc.reasonPresets)
         ? normalizeTimerReasonPresets(timerSrc.reasonPresets, false)
@@ -230,7 +230,7 @@ export function resetAllAppSettings() {
     writeStoredAppSettings({
         language: "en",
         timer: {
-            mode: "legacy",
+            mode: "native",
             autoCancelOnStart: true,
             reasonPresets: getDefaultTimerReasonPresets()
         },
@@ -253,7 +253,7 @@ export function exportAppSettingsJson(settings = getAppSettings()) {
             autoScroll: settings.chat.autoScroll !== false
         },
         timer: {
-            mode: VALID_TIMER_MODES.has(settings.timer.mode) ? settings.timer.mode : "legacy",
+            mode: VALID_TIMER_MODES.has(settings.timer.mode) ? settings.timer.mode : "native",
             autoCancelOnStart: settings.timer.autoCancelOnStart !== false,
             reasonPresets: settings.timer.reasonPresets.map(({ label, color }) => ({ label, color }))
         },
